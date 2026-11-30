@@ -365,12 +365,18 @@ export async function syncShepherdTeamUsers(orgId: number): Promise<SyncResult> 
         continue;
       }
       if (existing.archived_at) {
-        // Coming back — clear the archive and update the display name
-        // (people's names on PCO can change). Preserve their password
-        // and role from before.
+        // Coming back — clear the archive, update the display name
+        // (PCO names drift), and reset the password to the current
+        // shared initial. A returning account is equivalent to a
+        // fresh one: whatever they chose while they were on the team
+        // does not come back with them, and migration 0123's archived
+        // rows (which carry no bcrypt hash at all) get a usable one
+        // here. The role they had before is preserved.
         prepareCached(
-          "UPDATE users SET archived_at = NULL, name = ? WHERE id = ?",
-        ).run(displayName, existing.id);
+          `UPDATE users
+              SET archived_at = NULL, name = ?, password_hash = ?
+            WHERE id = ?`,
+        ).run(displayName, defaultHash, existing.id);
         // Make sure a membership exists (may have been orphaned if the
         // org row was ever rebuilt).
         prepareCached(

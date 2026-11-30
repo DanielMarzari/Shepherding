@@ -8,45 +8,71 @@
 -- LEADERSHIP_PASSWORD in the environment) stays, so there is a way in
 -- while no account exists yet.
 --
--- Three changes here, in this order:
+-- The first version of this file DELETEd every row in users whose email
+-- was not 'leadership'. That ran clean locally but failed on prod with
+-- SQLITE_CONSTRAINT_TRIGGER: organizations.created_by REFERENCES users(id)
+-- ON DELETE RESTRICT, and prod's org was created by a real user (not
+-- leadership), so the delete was refused. BEGIN IMMEDIATE rolled the
+-- whole file back, so prod is still on the pre-0123 schema.
 --
---   1. Delete every users row that is not the shared leadership login.
---      ON DELETE CASCADE carries that to memberships and sessions, so
---      everybody on a real account is signed out and loses their
---      membership. nav_pins has no key to users ([SCHEMA.md §3]) and is
---      left as-is — the dangling user_ids do nothing, and the next sync
---      will reuse the same ids for the same addresses when it can.
+-- The fix is to archive rather than delete. archived_at IS NOT NULL
+-- means the row cannot sign in (the login action filters on it) and its
+-- sessions are dropped, but the row itself stays so every foreign key
+-- still has somewhere to point. On top of that, the migration clears
+-- their password_hash so an old signup-era password cannot sign them in
+-- if the sync ever brings them back. Shepherd team members who come
+-- back via sync are RESET to the current SHEPHERD_INITIAL_PASSWORD (see
+-- syncShepherdTeamUsers), so returning from archive is equivalent to a
+-- fresh account.
 --
---   2. DROP the pending_signups table. No code writes to it any more, and
---      the login action's "you haven't confirmed yet" branch is gone with
---      the same change.
+-- Five changes here, in this order:
 --
---   3. Rename memberships.role value 'member' to 'basic', because member
---      reads as "member of this church" everywhere else in the app. The
---      column has CHECK (role IN ('admin', 'member')); SQLite can't ALTER
---      a CHECK in place, so the table is rebuilt (4 rows on the
---      2026-11-30 production copy) with the new values and the new check.
---      Nothing references memberships, so no FK repointing is needed;
---      memberships_user and memberships_org are recreated afterwards.
+--   1. ALTER TABLE users ADD COLUMN archived_at TEXT. Needed before the
+--      archive step below writes to it.
 --
---   4. Add users.archived_at. A Shepherd who leaves the team keeps their
---      row with archived_at stamped, and comes back by being unarchived
---      on the next sync — so their password and role survive the gap.
---      The session query and the login action both refuse archived rows.
+--   2. Archive every users row that is not the shared leadership login:
+--      stamp archived_at, clear password_hash. Clearing the hash means
+--      no legacy credential survives this migration.
+--
+--   3. DELETE every session belonging to an archived user. They are
+--      signed out at once; a cookie in a browser gets no response from
+--      getSession() either (which also filters on archived_at).
+--
+--   4. DROP the pending_signups table. No code writes to it any more.
+--
+--   5. Rename memberships.role value 'member' to 'basic'. memberships
+--      has CHECK (role IN ('admin', 'member')); SQLite can't ALTER a
+--      CHECK in place, so the table is rebuilt (4 rows on the
+--      2026-11-30 production copy) with the new values and the new
+--      check. Nothing references memberships, so no FK repointing is
+--      needed; memberships_user and memberships_org are recreated
+--      afterwards.
 --
 -- Transition state after this runs and before the admin clicks Sync with
 -- Shepherd team: nobody can sign in except on the leadership password.
--- That is the ONLY way to reach /settings/users on first deploy; the
+-- That is the only way to reach /settings/users on first deploy; the
 -- sync button there creates real accounts.
 BEGIN IMMEDIATE;
 
--- 1. Clear real users.
-DELETE FROM users WHERE email != 'leadership';
+-- 1. Soft-delete column so a Shepherd who leaves and comes back keeps
+--    their foreign-key references intact (organizations.created_by is
+--    ON DELETE RESTRICT, so deleting a creator user is never allowed).
+ALTER TABLE users ADD COLUMN archived_at TEXT;
 
--- 2. Drop the sign-up staging table.
+-- 2. Archive every real user and wipe the legacy credential.
+UPDATE users
+   SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+       password_hash = ''
+ WHERE email != 'leadership';
+
+-- 3. Sign them out of every device at once.
+DELETE FROM sessions
+ WHERE user_id IN (SELECT id FROM users WHERE archived_at IS NOT NULL);
+
+-- 4. Drop the sign-up staging table.
 DROP TABLE IF EXISTS pending_signups;
 
--- 3. Rebuild memberships with the new CHECK and the new value.
+-- 5. Rebuild memberships with the new CHECK and the new role value.
 CREATE TABLE memberships_new (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -64,10 +90,6 @@ DROP TABLE memberships;
 ALTER TABLE memberships_new RENAME TO memberships;
 CREATE INDEX memberships_user ON memberships(user_id);
 CREATE INDEX memberships_org ON memberships(org_id);
-
--- 4. Soft-delete column so a Shepherd who leaves and comes back keeps
---    their password and role.
-ALTER TABLE users ADD COLUMN archived_at TEXT;
 
 INSERT OR IGNORE INTO _migrations (filename) VALUES ('0123_shepherd_team_login.sql');
 COMMIT;
