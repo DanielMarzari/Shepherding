@@ -53,6 +53,10 @@ export interface PrintDoc {
   /** Taller, unstriped rows: room to write by hand on a list that will be
    *  marked up with a pen. */
   roomy?: boolean;
+  /** Turn the page. Letter portrait gives 7.5in of usable width, which a
+   *  sheet of eight or more columns cannot fit — the first column ends up
+   *  one word wide. Landscape gives 10in. */
+  landscape?: boolean;
 }
 
 const esc = (s: string) =>
@@ -145,7 +149,7 @@ export function buildPrintHtml(d: PrintDoc): string {
 <title>${esc(d.title)}</title>
 <style>
 @page {
-  size: letter portrait;
+  size: letter ${d.landscape ? "landscape" : "portrait"};
   margin: 0.55in 0.5in 0.6in;
   @bottom-left { content: ${cssString(`${d.title} · printed ${printed}`)}; font: 7.5pt "Helvetica Neue", Arial, sans-serif; color: #888; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt "Helvetica Neue", Arial, sans-serif; color: #888; }

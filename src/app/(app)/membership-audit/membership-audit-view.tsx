@@ -570,7 +570,7 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
                 <Th label="Person" k="name" sort={sort} dir={dir} onSort={toggleSort} />
                 <th className="text-left px-4 py-2.5 border-b border-border-soft w-[150px]">
                   <span className="text-[10px] uppercase tracking-wider text-subtle font-medium">
-                    Lanes
+                    Next Steps Pathway
                   </span>
                 </th>
                 <Th label="Email opened" k="email" sort={sort} dir={dir} onSort={toggleSort} width="w-[130px]" />
@@ -592,7 +592,7 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
                   title="The most recent congregational meeting they voted in. PCO records nothing for somebody who did not vote, so a blank means no record of them ever voting."
                 />
                 <Th label="Last activity" k="days" sort={sort} dir={dir} onSort={toggleSort} width="w-[140px]" />
-                <Th label="Worth a look" k="flags" sort={sort} dir={dir} onSort={toggleSort} width="w-[210px]" />
+                <Th label="PCO Alerts" k="flags" sort={sort} dir={dir} onSort={toggleSort} width="w-[210px]" />
               </tr>
             </thead>
             <tbody>
@@ -712,9 +712,21 @@ function Row({ r }: { r: AuditPersonRow }) {
       </td>
       <td
         className="px-4 py-2 whitespace-nowrap tnum text-muted"
-        title={r.lastEmailAt ? `Last opened ${r.lastEmailAt.slice(0, 10)}` : "Never opened one"}
+        title={
+          !r.inEmailList
+            ? "No Constant Contact record — they have never been sent one"
+            : r.lastEmailAt
+              ? `Last opened ${r.lastEmailAt.slice(0, 10)}`
+              : "On the list, but has never opened one"
+        }
       >
-        {r.emailDaysSince === null ? "never" : `${agoLabel(r.emailDaysSince)}${r.emailDaysSince === 0 ? "" : " ago"}`}
+        {!r.inEmailList ? (
+          <span className="text-subtle italic">not on the list</span>
+        ) : r.emailDaysSince === null ? (
+          "never"
+        ) : (
+          `${agoLabel(r.emailDaysSince)}${r.emailDaysSince === 0 ? "" : " ago"}`
+        )}
       </td>
       <td className="px-4 py-2 text-xs">
         {r.household.length ? (
@@ -1117,37 +1129,52 @@ const PRINT_COLUMNS: Array<{
   id: string;
   label: string;
   hint: string;
-  width?: string;
+  /** Printed width. Person carries one too: when it was the column that
+   *  took the leftover space, a ten-column sheet left it about an inch
+   *  and every name wrapped to three lines. */
+  width: string;
   align?: "left" | "right" | "center";
   kind?: "box";
   aside?: boolean;
   cell: (r: AuditPersonRow, nameFor: (r: AuditPersonRow) => string) => string;
 }> = [
-  { id: "name", label: "Person", hint: "Their name, in the sheet's own order", cell: (r, nameFor) => nameFor(r) },
-  { id: "activity", label: "Last activity", hint: "How long since PCO saw them", width: "1.05in", cell: (r) => agoLabel(r.daysSince) },
-  { id: "email", label: "Email opened", hint: "How long since they opened one", width: "1in", cell: (r) => agoLabel(r.emailDaysSince) },
-  { id: "voted", label: "Last voted", hint: "The last congregational meeting they voted in", width: "0.85in", cell: (r) => (r.lastVotedYear === null ? "never" : String(r.lastVotedYear)) },
-  { id: "lanes", label: "Lanes", hint: "Worship, Serve, Community, Give, Outreach", width: "0.85in", cell: (r) => LANE_KEYS.filter((k) => r.lanes[k]).map((k) => k.toUpperCase()).join(" ") || "—" },
-  { id: "connection", label: "Connection", hint: "Shepherded, Known, Unknown", width: "0.95in", cell: (r) => CLASS_LABEL[classOf(r.connection)] },
-  { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "1in", cell: (r) => r.memberSince ?? "—" },
-  { id: "flags", label: "Worth a look", hint: "The warnings the row carries", width: "1.7in", cell: (r) => r.flags.map(flagText(r)).join("; ") },
-  { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "2.2in", aside: true, cell: (r) => householdNote(r) },
-  { id: "notes", label: "Notes", hint: "Blank, for a pen", width: "2.2in", cell: () => "" },
+  { id: "name", label: "Person", hint: "Their name, in the sheet's own order", width: "1.9in", cell: (r, nameFor) => nameFor(r) },
+  { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "0.85in", cell: (r) => r.memberSince ?? "—" },
+  { id: "lanes", label: "Next Steps Pathway", hint: "Worship, Serve, Community, Give, Outreach", width: "1in", cell: (r) => LANE_KEYS.filter((k) => r.lanes[k]).map((k) => k.toUpperCase()).join(" ") || "—" },
+  { id: "activity", label: "Last activity", hint: "How long since PCO saw them", width: "0.9in", cell: (r) => agoLabel(r.daysSince) },
+  // Three outcomes, not two. Somebody we have never emailed is a
+  // different problem from somebody who ignores every one, and a blank
+  // said both.
+  { id: "email", label: "Email opened", hint: "Never sent one, never opened, or when", width: "1.05in", cell: (r) => (!r.inEmailList ? "not on the list" : r.emailDaysSince === null ? "never opened" : agoLabel(r.emailDaysSince)) },
+  { id: "voted", label: "Last voted", hint: "The last congregational meeting they voted in", width: "0.65in", cell: (r) => (r.lastVotedYear === null ? "never" : String(r.lastVotedYear)) },
+  { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "1.9in", aside: true, cell: (r) => householdNote(r) },
+  { id: "flags", label: "PCO Alerts", hint: "The warnings the row carries", width: "1.4in", cell: (r) => r.flags.map(flagText(r)).join("; ") },
+  { id: "connection", label: "Connection", hint: "Shepherded, Known, Unknown", width: "0.9in", cell: (r) => CLASS_LABEL[classOf(r.connection)] },
+  { id: "notes", label: "Notes", hint: "Blank, for a pen", width: "1.8in", cell: () => "" },
   // Two boxes rather than one. A single "Remove" column can only record a
   // decision to act: a row left blank means "still here", "not sure" or
   // "never got to them", and at the desk those are not the same thing.
   // Ticking one of two says the person was actually considered.
-  { id: "here", label: "Here", hint: "Tick: still with us", width: "0.55in", align: "center", kind: "box", cell: () => "" },
-  { id: "gone", label: "Gone", hint: "Tick: should come off the roster", width: "0.55in", align: "center", kind: "box", cell: () => "" },
+  { id: "here", label: "Here", hint: "Tick: still with us", width: "0.5in", align: "center", kind: "box", cell: () => "" },
+  { id: "gone", label: "Gone", hint: "Tick: should come off the roster", width: "0.5in", align: "center", kind: "box", cell: () => "" },
 ];
+
+/** Which column gives up its fixed width to fill the page, best first.
+ *  Person is not on the list: it only flexes when none of these is on the
+ *  sheet, and then there is room to spare anyway. */
+const FLEX_ORDER = ["notes", "household", "flags"];
 
 /** What the sheet carried before it could be chosen — so somebody who
  *  never opens the picker gets the worksheet they had. */
 const DEFAULT_PRINT_COLUMNS = [
   "name",
+  "since",
+  "lanes",
   "activity",
   "email",
-  "notes",
+  "voted",
+  "household",
+  "flags",
   "here",
   "gone",
 ];
@@ -1378,16 +1405,49 @@ function printRoster(
     .filter((c): c is (typeof PRINT_COLUMNS)[number] => !!c);
   if (cols.length === 0) return;
 
-  // One column has to take the slack or the table will not fill the page.
-  // Person if it is on the sheet, otherwise whichever is widest.
-  const flex =
-    cols.findIndex((c) => c.id === "name") >= 0
-      ? cols.findIndex((c) => c.id === "name")
-      : cols.reduce(
-          (best, c, i) =>
-            parseFloat(c.width ?? "0") > parseFloat(cols[best].width ?? "0") ? i : best,
-          0,
-        );
+  // One column gives up its width so the table fills the page. Never
+  // Person: when it took the slack, ten columns left it an inch and every
+  // name wrapped. A text column that can absorb it goes first; failing
+  // that the widest non-box column, and failing that nothing flexes.
+  let flex = FLEX_ORDER.map((id) => cols.findIndex((c) => c.id === id)).find(
+    (i) => i >= 0,
+  );
+  if (flex === undefined) {
+    const widest = cols.reduce(
+      (best, c, i) =>
+        c.kind !== "box" && parseFloat(c.width) > parseFloat(cols[best].width)
+          ? i
+          : best,
+      0,
+    );
+    flex = cols[widest].kind === "box" ? -1 : widest;
+  }
+
+  // Letter portrait leaves 7.5in between the margins; landscape 10in.
+  // Turn the page once the fixed columns no longer fit rather than
+  // letting the browser crush them all.
+  const widthOf = (c: (typeof PRINT_COLUMNS)[number]) => parseFloat(c.width);
+  const fixed = cols.reduce(
+    (sum, c, i) => (i === flex ? sum : sum + widthOf(c)),
+    0,
+  );
+  const landscape = fixed > 6.6;
+  const usable = landscape ? 10 : 7.5;
+
+  // Every column ticked still overruns landscape. Rather than hand the
+  // browser an impossible table and watch it squeeze the first column to
+  // one word a line, scale the text columns down together: the boxes keep
+  // their size, and the flex column keeps a usable minimum.
+  const boxes = cols.filter((c) => c.kind === "box").reduce((s, c) => s + widthOf(c), 0);
+  const MIN_FLEX = 0.8;
+  const budget = usable - boxes - (flex >= 0 ? MIN_FLEX : 0);
+  const textFixed = cols.reduce(
+    (sum, c, i) => (i === flex || c.kind === "box" ? sum : sum + widthOf(c)),
+    0,
+  );
+  const scale = textFixed > budget && textFixed > 0 ? budget / textFixed : 1;
+  const printed = (c: (typeof PRINT_COLUMNS)[number]) =>
+    c.kind === "box" ? c.width : `${(widthOf(c) * scale).toFixed(2)}in`;
 
   printDocument({
     title: `Membership audit — ${membershipType}s`,
@@ -1395,7 +1455,7 @@ function printRoster(
     meta: [...(readout !== "everything" ? [readout] : []), `Sorted by ${label}`],
     columns: cols.map((c, i) => ({
       label: c.label,
-      ...(i === flex ? {} : c.width ? { width: c.width } : {}),
+      ...(i === flex ? {} : { width: printed(c) }),
       ...(c.align ? { align: c.align } : {}),
       ...(c.kind ? { kind: c.kind } : {}),
       ...(c.aside ? { aside: true } : {}),
@@ -1408,6 +1468,7 @@ function printRoster(
       },
     ],
     roomy: true,
+    landscape,
   });
 }
 

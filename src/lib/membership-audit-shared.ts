@@ -83,6 +83,10 @@ export interface AuditPersonRow {
    *  apart from lastActivityAt, which is PCO only and never counts email. */
   lastEmailAt: string | null;
   emailDaysSince: number | null;
+  /** True when Constant Contact holds a record for them. Without it a
+   *  null lastEmailAt could mean either "never opened one" or "was never
+   *  on the list", which are different problems with different fixes. */
+  inEmailList: boolean;
   /** The other adults in their household, and when PCO last saw each.
    *  Households tend to have one person who signs up, registers and gives
    *  for everyone, so a quiet member beside a spouse seen last week may be

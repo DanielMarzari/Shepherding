@@ -247,6 +247,23 @@ function getMembershipAuditImpl(
   // Kept apart from last_activity_at, which is PCO only and never counts
   // email. Only members' contacts are walked, by the (contact, type) index,
   // rather than the org's whole activity table.
+  // Whether we hold a Constant Contact record for them at all. "Never
+  // opened one" and "was never sent one" are different facts and the
+  // column could not tell them apart: both came through as null.
+  const inEmailList = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT DISTINCT c.person_id AS pid
+         FROM constant_contact_contacts c
+         JOIN pco_people p
+           ON p.org_id = c.org_id AND p.pco_id = c.person_id
+          AND p.membership_type = ?
+        WHERE c.org_id = ? AND c.person_id IS NOT NULL`,
+    )
+    .all(membershipType, orgId) as Array<{ pid: string }>) {
+    inEmailList.add(r.pid);
+  }
+
   const lastEmail = new Map<string, string>();
   for (const r of db
     .prepare(
@@ -383,6 +400,7 @@ function getMembershipAuditImpl(
       duplicateOf,
       memberSince: r.memberSince,
       lastEmailAt: emailAt,
+      inEmailList: inEmailList.has(r.pcoId),
       emailDaysSince: emailDays,
       household: household.get(r.pcoId) ?? [],
       lastVotedYear: r.lastVotedYear ?? null,
