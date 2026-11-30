@@ -49,6 +49,10 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
   /** Worksheet columns, in print order. Kept here rather than in the menu
    *  so a choice survives closing it. */
   const [printCols, setPrintCols] = useState<string[]>(DEFAULT_PRINT_COLUMNS);
+  /** Chosen, not derived. The default set needs the wider page, but a
+   *  shorter one reads better upright and that is nobody's business but
+   *  the person printing it. */
+  const [printLandscape, setPrintLandscape] = useState(true);
   const [open, setOpen] = useState<string | null>(null);
   // Exactly one of the two reference panels can be open. They sit between
   // the filter card and the table rather than floating over it: both are
@@ -495,10 +499,19 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
               disabled={visible.length === 0}
               count={visible.length}
               onPrint={(by) =>
-                printRoster(visible, by, audit.membershipType, readout, printCols)
+                printRoster(
+                  visible,
+                  by,
+                  audit.membershipType,
+                  readout,
+                  printCols,
+                  printLandscape,
+                )
               }
               picked={printCols}
               setPicked={setPrintCols}
+              landscape={printLandscape}
+              setLandscape={setPrintLandscape}
             />
           </div>
         </div>
@@ -1139,7 +1152,7 @@ const PRINT_COLUMNS: Array<{
   cell: (r: AuditPersonRow, nameFor: (r: AuditPersonRow) => string) => string;
 }> = [
   { id: "name", label: "Person", hint: "Their name, in the sheet's own order", width: "1.9in", cell: (r, nameFor) => nameFor(r) },
-  { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "0.85in", cell: (r) => r.memberSince ?? "—" },
+  { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "0.85in", cell: (r) => usDate(r.memberSince) },
   { id: "lanes", label: "Next Steps Pathway", hint: "Worship, Serve, Community, Give, Outreach", width: "1in", cell: (r) => LANE_KEYS.filter((k) => r.lanes[k]).map((k) => k.toUpperCase()).join(" ") || "—" },
   { id: "activity", label: "Last activity", hint: "How long since PCO saw them", width: "0.9in", cell: (r) => agoLabel(r.daysSince) },
   // Three outcomes, not two. Somebody we have never emailed is a
@@ -1147,7 +1160,7 @@ const PRINT_COLUMNS: Array<{
   // said both.
   { id: "email", label: "Email opened", hint: "Never sent one, never opened, or when", width: "1.05in", cell: (r) => (!r.inEmailList ? "not on the list" : r.emailDaysSince === null ? "never opened" : agoLabel(r.emailDaysSince)) },
   { id: "voted", label: "Last voted", hint: "The last congregational meeting they voted in", width: "0.65in", cell: (r) => (r.lastVotedYear === null ? "never" : String(r.lastVotedYear)) },
-  { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "1.9in", aside: true, cell: (r) => householdNote(r) },
+  { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "1.9in", cell: (r) => householdNote(r) },
   { id: "flags", label: "PCO Alerts", hint: "The warnings the row carries", width: "1.4in", cell: (r) => r.flags.map(flagText(r)).join("; ") },
   { id: "connection", label: "Connection", hint: "Shepherded, Known, Unknown", width: "0.9in", cell: (r) => CLASS_LABEL[classOf(r.connection)] },
   { id: "notes", label: "Notes", hint: "Blank, for a pen", width: "1.8in", cell: () => "" },
@@ -1158,6 +1171,14 @@ const PRINT_COLUMNS: Array<{
   { id: "here", label: "Here", hint: "Tick: still with us", width: "0.5in", align: "center", kind: "box", cell: () => "" },
   { id: "gone", label: "Gone", hint: "Tick: should come off the roster", width: "0.5in", align: "center", kind: "box", cell: () => "" },
 ];
+
+/** "11/30/26" — the sheet is read by people who write dates that way,
+ *  and the stored value is ISO. */
+function usDate(iso: string | null): string {
+  if (!iso) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[2]}/${m[3]}/${m[1].slice(2)}` : iso;
+}
 
 /** Which column gives up its fixed width to fill the page, best first.
  *  Person is not on the list: it only flexes when none of these is on the
@@ -1174,7 +1195,9 @@ const DEFAULT_PRINT_COLUMNS = [
   "email",
   "voted",
   "household",
-  "flags",
+  // PCO Alerts is off by default: it is the widest text column after
+  // Household and the sheet needs the room more than it needs the
+  // warnings, which are on the screen anyway. Still one tick away.
   "here",
   "gone",
 ];
@@ -1191,6 +1214,8 @@ function PrintMenu({
   onPrint,
   picked,
   setPicked,
+  landscape,
+  setLandscape,
 }: {
   open: boolean;
   setOpen: (v: string | null) => void;
@@ -1200,6 +1225,8 @@ function PrintMenu({
   /** Column ids, in print order. Order is the list's order. */
   picked: string[];
   setPicked: (ids: string[]) => void;
+  landscape: boolean;
+  setLandscape: (v: boolean) => void;
 }) {
   const drag = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -1341,7 +1368,32 @@ function PrintMenu({
             </>
           )}
 
-          <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-subtle border-t border-border-soft mt-1.5">
+          <div className="px-2 pt-2 pb-1.5 border-t border-border-soft mt-1.5">
+            <div className="text-[10px] uppercase tracking-wider text-subtle mb-1">
+              Paper
+            </div>
+            <div className="flex gap-1">
+              {[
+                { on: false, label: "Portrait" },
+                { on: true, label: "Landscape" },
+              ].map((o) => (
+                <button
+                  key={o.label}
+                  type="button"
+                  onClick={() => setLandscape(o.on)}
+                  aria-pressed={landscape === o.on}
+                  className={`flex-1 rounded border px-2 py-1 text-[12px] cursor-pointer ${
+                    landscape === o.on
+                      ? "border-accent bg-accent-soft-bg/40 text-fg font-medium"
+                      : "border-border-soft text-muted hover:text-fg"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="px-2 pt-1 pb-1 text-[10px] uppercase tracking-wider text-subtle">
             {count.toLocaleString()} {count === 1 ? "member" : "members"}, sorted by
           </div>
           {PRINT_SORTS.map((o) => (
@@ -1379,6 +1431,7 @@ function printRoster(
   membershipType: string,
   readout: string,
   columnIds: string[],
+  landscape: boolean,
 ) {
   const key = (s: string | null) => (s ?? "").toLocaleLowerCase();
   const byName = (a: AuditPersonRow, b: AuditPersonRow, firstFirst: boolean) => {
@@ -1427,11 +1480,6 @@ function printRoster(
   // Turn the page once the fixed columns no longer fit rather than
   // letting the browser crush them all.
   const widthOf = (c: (typeof PRINT_COLUMNS)[number]) => parseFloat(c.width);
-  const fixed = cols.reduce(
-    (sum, c, i) => (i === flex ? sum : sum + widthOf(c)),
-    0,
-  );
-  const landscape = fixed > 6.6;
   const usable = landscape ? 10 : 7.5;
 
   // Every column ticked still overruns landscape. Rather than hand the
@@ -1450,9 +1498,11 @@ function printRoster(
     c.kind === "box" ? c.width : `${(widthOf(c) * scale).toFixed(2)}in`;
 
   printDocument({
-    title: `Membership audit — ${membershipType}s`,
-    subtitle: `Tick Here or Gone for each person, and note why`,
-    meta: [...(readout !== "everything" ? [readout] : []), `Sorted by ${label}`],
+    title: "Membership Audit",
+    meta: [
+      ...(readout !== "everything" ? [`Last activity: ${readout}`] : []),
+      `Sorted by ${label}`,
+    ],
     columns: cols.map((c, i) => ({
       label: c.label,
       ...(i === flex ? {} : { width: printed(c) }),
@@ -1469,6 +1519,7 @@ function printRoster(
     ],
     roomy: true,
     landscape,
+    uniformCells: true,
   });
 }
 

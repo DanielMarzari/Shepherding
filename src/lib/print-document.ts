@@ -57,6 +57,11 @@ export interface PrintDoc {
    *  sheet of eight or more columns cannot fit — the first column ends up
    *  one word wide. Landscape gives 10in. */
   landscape?: boolean;
+  /** Every cell the same size, weight and colour. Off by default, where
+   *  the first column is slightly heavier and an aside is small and grey:
+   *  on a worksheet that is read across rather than scanned down, that
+   *  styling reads as emphasis nobody meant. */
+  uniformCells?: boolean;
 }
 
 const esc = (s: string) =>
@@ -177,7 +182,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
 th { font-size: 7pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: #666; text-align: left; padding: 4pt 6pt; border-bottom: 0.9pt solid #1c1c1a; }
 td { padding: 3.6pt 6pt; border-bottom: 0.5pt solid #e3e3de; vertical-align: top; overflow-wrap: anywhere; }
 tbody tr:nth-child(even) td { background: #f6f6f3; }
-td:first-child { font-weight: 500; }
+td:first-child { font-weight: ${d.uniformCells ? "400" : "500"}; }
 .r { text-align: right; font-variant-numeric: tabular-nums; }
 .c { text-align: center; }
 .yes { color: #1d6b48; font-weight: 700; }
@@ -186,7 +191,7 @@ td:first-child { font-weight: 500; }
 .warn { width: 8.5pt; height: 8.5pt; vertical-align: -0.5pt; }
 .legend { font-size: 8pt; color: #555; margin: 4pt 0 0; }
 .empty { color: #888; font-style: italic; }
-.aside { font-size: 7.5pt; color: #666; line-height: 1.3; vertical-align: top !important; }
+.aside { font-size: ${d.uniformCells ? "inherit" : "7.5pt"}; color: ${d.uniformCells ? "inherit" : "#666"}; line-height: 1.3; vertical-align: top !important; }
 .box { display: inline-block; width: 10pt; height: 10pt; border: 0.9pt solid #555; border-radius: 1.5pt; vertical-align: middle; }
 ${d.roomy ? `td { padding: 8pt 6pt; vertical-align: middle; border-bottom-color: #c9c9c2; }
 tbody tr:nth-child(even) td { background: none; }` : ""}
