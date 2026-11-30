@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { createSession, verifyPassword } from "@/lib/auth";
+import { verifyPassword } from "@/lib/auth";
+import { createSession } from "@/lib/session-write";
 import {
   LEADERSHIP_LOGIN,
   checkLeadershipPassword,

@@ -1,9 +1,9 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { destroySession } from "@/lib/session-write";
 
 export async function logoutAction() {
-  const { destroySession } = await import("@/lib/auth");
   await destroySession();
   redirect("/login");
 }

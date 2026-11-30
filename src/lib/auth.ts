@@ -1,13 +1,16 @@
 import "server-only";
 import bcrypt from "bcryptjs";
-import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "./db";
 import { isStaleLeadershipSession } from "./church-auth";
 
+/** Readers only. The session cookie is WRITTEN from session-write.ts —
+ *  the two kinds live in separate modules so the chunk every server
+ *  component loads contains zero cookies().set / cookies().delete
+ *  calls. See the header of session-write.ts for the full story. */
+
 const SESSION_COOKIE = "shepherding_session";
-const SESSION_DAYS = 30;
 
 export interface SessionUser {
   id: number;
@@ -29,39 +32,6 @@ export async function hashPassword(plain: string): Promise<string> {
 
 export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
   return bcrypt.compare(plain, hash);
-}
-
-function newSessionId(): string {
-  return crypto.randomBytes(32).toString("base64url");
-}
-
-function expiresAt(): string {
-  return new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
-}
-
-export async function createSession(userId: number, orgId: number | null) {
-  const id = newSessionId();
-  const db = getDb();
-  db.prepare(
-    "INSERT INTO sessions (id, user_id, current_org_id, expires_at) VALUES (?, ?, ?, ?)",
-  ).run(id, userId, orgId, expiresAt());
-  const cookieStore = await cookies();
-  cookieStore.set(SESSION_COOKIE, id, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  });
-}
-
-export async function destroySession() {
-  const cookieStore = await cookies();
-  const id = cookieStore.get(SESSION_COOKIE)?.value;
-  if (id) {
-    getDb().prepare("DELETE FROM sessions WHERE id = ?").run(id);
-  }
-  cookieStore.delete(SESSION_COOKIE);
 }
 
 export async function getSession(): Promise<SessionContext | null> {
