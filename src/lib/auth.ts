@@ -95,7 +95,12 @@ export async function getSession(): Promise<SessionContext | null> {
       }
     | undefined;
   if (!row) {
-    cookieStore.delete(SESSION_COOKIE);
+    // The cookie names no live session — maybe it expired, maybe its row
+    // went (migration 0123 archived every non-leadership user and dropped
+    // their sessions). Treat it as signed out. Can't delete the cookie
+    // from a server-component render path (Next.js 16 refuses — cookies
+    // may only be mutated in a Server Action or Route Handler), and the
+    // next sign-in's createSession overwrites the value anyway.
     return null;
   }
   // The shared leadership login, on a password that has since changed or
