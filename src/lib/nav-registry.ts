@@ -55,6 +55,7 @@ export const PAGE_REGISTRY: Record<string, PageDef> = {
   appearance: { href: "/settings/appearance", defaultLabel: "Appearance", activeAliases: ["Appearance"], description: "Theme, and the syntax colors for the SQL editor." },
   performance: { href: "/settings/performance", defaultLabel: "Performance", activeAliases: ["Performance"], description: "Why pages are slow, what's expensive, and the optimizations you can approve." },
   navigation: { href: "/settings/navigation", defaultLabel: "Navigation", activeAliases: ["Navigation"], description: "Arrange the home hub — name your layers and choose which pages live in each." },
+  users: { href: "/settings/users", defaultLabel: "Users", activeAliases: ["Users"], description: "Who can sign in. Sync the Shepherd team from PCO, promote and demote admins, and archive accounts for people who leave." },
 
   // Audit & data hygiene
   "audit-membership": { href: "/membership-audit", defaultLabel: "Membership audit", activeAliases: ["Membership audit"], description: "Flags member rows that look wrong — deceased, moved out of area, status=inactive, junk names, and duplicates where BOTH records are the same membership type (the ones that inflate the count) — with a CSV export of PCO profile links so you can fix them upstream." },
@@ -213,7 +214,7 @@ export const DEFAULT_NAV_CONFIG: NavConfig = {
       surface: "settings",
       icon: "sliders",
       blurb: "How the app computes, measures, and looks.",
-      items: [P("filters"), P("metrics"), P("appearance"), P("performance"), P("navigation")],
+      items: [P("filters"), P("metrics"), P("appearance"), P("performance"), P("navigation"), P("users")],
     },
   ],
 };

@@ -10,14 +10,10 @@ export default async function LoginPage() {
   return (
     <AuthLayout>
       <h1 className="text-2xl font-semibold tracking-tight mb-1">Sign in</h1>
-      <p className="text-sm text-muted mb-6">Use your Faith Church email and password.</p>
-      <LoginForm />
-      <p className="mt-6 text-sm text-muted text-center">
-        New here?{" "}
-        <Link href="/signup" className="text-accent hover:underline">
-          Create an account
-        </Link>
+      <p className="text-sm text-muted mb-6">
+        Use your Faith Church email and the password an admin gave you.
       </p>
+      <LoginForm />
       <div className="mt-6 pt-5 border-t border-border-soft text-center">
         <p className="text-sm text-muted">
           On your church&apos;s shepherd team? No account needed —

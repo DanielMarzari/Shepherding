@@ -65,6 +65,18 @@ export function UserMenu({
             </svg>
             Settings &amp; Integration
           </Link>
+          <Link
+            href="/change-password"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2.5 px-4 py-2.5 text-sm hover:bg-bg-elev-2 transition-colors"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            Change password
+          </Link>
           <form action={logoutAction}>
             <button
               type="submit"

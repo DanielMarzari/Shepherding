@@ -58,7 +58,7 @@ export async function renderBuilderRoute({
   active,
   breadcrumb,
 }: {
-  session: SessionContext & { orgId: number; role: "admin" | "member" };
+  session: SessionContext & { orgId: number; role: "admin" | "basic" };
   slug: string;
   edit: boolean;
   seed?: boolean;

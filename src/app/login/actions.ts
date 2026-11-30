@@ -44,29 +44,16 @@ export async function loginAction(_: LoginState, formData: FormData): Promise<Lo
   }
 
   const db = getDb();
+  // archived_at IS NULL: a Shepherd who left the team keeps their row but
+  // cannot sign in — restoring them is on the admin page.
   const user = db
     .prepare(
-      "SELECT id, password_hash, email_verified_at FROM users WHERE email = ?",
+      "SELECT id, password_hash FROM users WHERE email = ? AND archived_at IS NULL",
     )
-    .get(login) as
-    | { id: number; password_hash: string; email_verified_at: string | null }
-    | undefined;
+    .get(login) as { id: number; password_hash: string } | undefined;
 
   if (!user) {
     recordLoginFailure(login);
-    const pending = db
-      .prepare(
-        `SELECT 1 FROM pending_signups
-          WHERE email = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-      )
-      .get(login);
-    if (pending) {
-      return {
-        error:
-          "You haven't confirmed your email yet. Open the link we sent you, or sign up again for a new one.",
-        email: login,
-      };
-    }
     return { error: WRONG, email: login };
   }
 
@@ -76,15 +63,6 @@ export async function loginAction(_: LoginState, formData: FormData): Promise<Lo
     return { error: WRONG, email: login };
   }
   clearLoginFailures(login);
-
-  // From before sign-up needed a confirmed church email, and never let in.
-  if (!user.email_verified_at) {
-    return {
-      error:
-        "This account was never confirmed. Sign up again with your church email to get a confirmation link.",
-      email: login,
-    };
-  }
 
   const orgId = churchOrgId();
   const member =

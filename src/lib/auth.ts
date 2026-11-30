@@ -19,7 +19,7 @@ export interface SessionContext {
   user: SessionUser;
   orgId: number | null;
   orgName: string | null;
-  role: "admin" | "member" | null;
+  role: "admin" | "basic" | null;
   sessionId: string;
 }
 
@@ -78,7 +78,9 @@ export async function getSession(): Promise<SessionContext | null> {
        JOIN users u ON u.id = s.user_id
        LEFT JOIN organizations o ON o.id = s.current_org_id
        LEFT JOIN memberships m ON m.org_id = s.current_org_id AND m.user_id = u.id
-       WHERE s.id = ? AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+       WHERE s.id = ?
+         AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         AND u.archived_at IS NULL`,
     )
     .get(id) as
     | {
@@ -89,7 +91,7 @@ export async function getSession(): Promise<SessionContext | null> {
         name: string;
         password_hash: string;
         org_name: string | null;
-        role: "admin" | "member" | null;
+        role: "admin" | "basic" | null;
       }
     | undefined;
   if (!row) {
@@ -120,7 +122,7 @@ export async function requireSession(): Promise<SessionContext> {
 }
 
 /** Require an authenticated session AND a selected org. */
-export async function requireOrg(): Promise<SessionContext & { orgId: number; role: "admin" | "member" }> {
+export async function requireOrg(): Promise<SessionContext & { orgId: number; role: "admin" | "basic" }> {
   const s = await requireSession();
   if (s.orgId === null || s.role === null) redirect("/orgs");
   return { ...s, orgId: s.orgId, role: s.role };
