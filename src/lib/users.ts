@@ -425,3 +425,70 @@ export function requireChurchOrgId(): number {
   }
   return id;
 }
+
+// ── First-boot auto-sync ─────────────────────────────────────────────
+
+let initialSyncAttempted = false;
+
+/** Run the Shepherd-team sync automatically when a fresh deploy has no
+ *  real accounts in place. Called from src/instrumentation.ts, which
+ *  Next.js invokes once per server start.
+ *
+ *  Idempotent: the "no real accounts yet" guard means a routine pm2
+ *  restart on an already-seeded org returns without touching the DB,
+ *  and the module-level flag means two concurrent boots can't double-fire
+ *  it within one process either. Silently no-ops when any precondition
+ *  is missing — the admin can always trigger the sync by hand from
+ *  /settings/users once the gap is filled. */
+export async function maybeInitialShepherdSync(): Promise<void> {
+  if (initialSyncAttempted) return;
+  initialSyncAttempted = true;
+
+  const orgId = churchOrgId();
+  if (orgId === null) return;
+
+  // Real accounts already in place? Nothing to seed.
+  const existing = getDb()
+    .prepare(
+      `SELECT 1 FROM users
+        WHERE email != ? AND archived_at IS NULL
+        LIMIT 1`,
+    )
+    .get(LEADERSHIP_LOGIN);
+  if (existing) return;
+
+  // Preconditions: everything syncShepherdTeamUsers itself needs. We
+  // check them here so a missing one logs a readable line rather than
+  // throwing UserManagementError into the instrumentation handler.
+  if (!getDecryptedCreds(orgId)) {
+    console.log(
+      "[auto-sync] skipped — PCO credentials not configured. " +
+        "Add them on /pco, then click Sync on /settings/users.",
+    );
+    return;
+  }
+  const listRow = getDb()
+    .prepare("SELECT 1 FROM pco_lists WHERE org_id = ? AND name = ? LIMIT 1")
+    .get(orgId, SHEPHERD_TEAM_LIST_NAME);
+  if (!listRow) {
+    console.log(
+      `[auto-sync] skipped — the "${SHEPHERD_TEAM_LIST_NAME}" list ` +
+        "hasn't been synced from PCO yet. Run a PCO sync, then click " +
+        "Sync on /settings/users.",
+    );
+    return;
+  }
+  if (!initialShepherdPassword()) {
+    console.log(
+      "[auto-sync] skipped — SHEPHERD_INITIAL_PASSWORD is not set in the " +
+        "server environment (needs >= 12 characters).",
+    );
+    return;
+  }
+
+  const result = await syncShepherdTeamUsers(orgId);
+  console.log(
+    `[auto-sync] created ${result.created.length}, restored ${result.restored.length}, ` +
+      `archived ${result.archived.length}, skipped ${result.skipped.length}.`,
+  );
+}
