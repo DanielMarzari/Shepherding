@@ -1132,13 +1132,25 @@ const PRINT_COLUMNS: Array<{
   { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "1in", cell: (r) => r.memberSince ?? "—" },
   { id: "flags", label: "Worth a look", hint: "The warnings the row carries", width: "1.7in", cell: (r) => r.flags.map(flagText(r)).join("; ") },
   { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "2.2in", aside: true, cell: (r) => householdNote(r) },
-  { id: "remove", label: "Remove", hint: "An empty box to tick by hand", width: "0.6in", align: "center", kind: "box", cell: () => "" },
   { id: "notes", label: "Notes", hint: "Blank, for a pen", width: "2.2in", cell: () => "" },
+  // Two boxes rather than one. A single "Remove" column can only record a
+  // decision to act: a row left blank means "still here", "not sure" or
+  // "never got to them", and at the desk those are not the same thing.
+  // Ticking one of two says the person was actually considered.
+  { id: "here", label: "Here", hint: "Tick: still with us", width: "0.55in", align: "center", kind: "box", cell: () => "" },
+  { id: "gone", label: "Gone", hint: "Tick: should come off the roster", width: "0.55in", align: "center", kind: "box", cell: () => "" },
 ];
 
 /** What the sheet carried before it could be chosen — so somebody who
  *  never opens the picker gets the worksheet they had. */
-const DEFAULT_PRINT_COLUMNS = ["name", "activity", "email", "remove", "notes"];
+const DEFAULT_PRINT_COLUMNS = [
+  "name",
+  "activity",
+  "email",
+  "notes",
+  "here",
+  "gone",
+];
 
 /** Print the roster as a worksheet. One button, three orders: the order is
  *  the only thing that changes how the sheet is worked — by surname to
@@ -1379,7 +1391,7 @@ function printRoster(
 
   printDocument({
     title: `Membership audit — ${membershipType}s`,
-    subtitle: `Tick anyone who should come off the roster, and note why`,
+    subtitle: `Tick Here or Gone for each person, and note why`,
     meta: [...(readout !== "everything" ? [readout] : []), `Sorted by ${label}`],
     columns: cols.map((c, i) => ({
       label: c.label,
