@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ACTIVITY_BUCKETS,
   CLASSIFICATIONS,
@@ -46,6 +46,9 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
   /** "", "latest", "recent", "lapsed", "never" — turnout, not a date. */
   const [voted, setVoted] = useState<Set<string>>(new Set());
   const latestVoteYear = audit.votes.latestYear;
+  /** Worksheet columns, in print order. Kept here rather than in the menu
+   *  so a choice survives closing it. */
+  const [printCols, setPrintCols] = useState<string[]>(DEFAULT_PRINT_COLUMNS);
   const [open, setOpen] = useState<string | null>(null);
   // Exactly one of the two reference panels can be open. They sit between
   // the filter card and the table rather than floating over it: both are
@@ -491,7 +494,11 @@ export function MembershipAuditView({ audit }: { audit: MembershipAudit }) {
               setOpen={setOpen}
               disabled={visible.length === 0}
               count={visible.length}
-              onPrint={(by) => printRoster(visible, by, audit.membershipType, readout)}
+              onPrint={(by) =>
+                printRoster(visible, by, audit.membershipType, readout, printCols)
+              }
+              picked={printCols}
+              setPicked={setPrintCols}
             />
           </div>
         </div>
@@ -1097,6 +1104,42 @@ const PRINT_SORTS: { id: PrintSort; label: string; hint: string }[] = [
   { id: "activity", label: "Last activity", hint: "Longest silence first, never-active at the top" },
 ];
 
+
+/** Every column the worksheet can carry, in the order the picker offers
+ *  them. `cell` is what one person prints in that column.
+ *
+ *  The sheet used to be five fixed columns, which meant anything else on
+ *  the screen had to be remembered or looked up again at the desk. These
+ *  are the same facts the table shows, plus the two that only make sense
+ *  on paper: a box to tick and a blank to write in.
+ */
+const PRINT_COLUMNS: Array<{
+  id: string;
+  label: string;
+  hint: string;
+  width?: string;
+  align?: "left" | "right" | "center";
+  kind?: "box";
+  aside?: boolean;
+  cell: (r: AuditPersonRow, nameFor: (r: AuditPersonRow) => string) => string;
+}> = [
+  { id: "name", label: "Person", hint: "Their name, in the sheet's own order", cell: (r, nameFor) => nameFor(r) },
+  { id: "activity", label: "Last activity", hint: "How long since PCO saw them", width: "1.05in", cell: (r) => agoLabel(r.daysSince) },
+  { id: "email", label: "Email opened", hint: "How long since they opened one", width: "1in", cell: (r) => agoLabel(r.emailDaysSince) },
+  { id: "voted", label: "Last voted", hint: "The last congregational meeting they voted in", width: "0.85in", cell: (r) => (r.lastVotedYear === null ? "never" : String(r.lastVotedYear)) },
+  { id: "lanes", label: "Lanes", hint: "Worship, Serve, Community, Give, Outreach", width: "0.85in", cell: (r) => LANE_KEYS.filter((k) => r.lanes[k]).map((k) => k.toUpperCase()).join(" ") || "—" },
+  { id: "connection", label: "Connection", hint: "Shepherded, Known, Unknown", width: "0.95in", cell: (r) => CLASS_LABEL[classOf(r.connection)] },
+  { id: "since", label: "Member since", hint: "PCO's Original Membership Date", width: "1in", cell: (r) => r.memberSince ?? "—" },
+  { id: "flags", label: "Worth a look", hint: "The warnings the row carries", width: "1.7in", cell: (r) => r.flags.map(flagText(r)).join("; ") },
+  { id: "household", label: "Household", hint: "The other adults, and when each was last seen", width: "2.2in", aside: true, cell: (r) => householdNote(r) },
+  { id: "remove", label: "Remove", hint: "An empty box to tick by hand", width: "0.6in", align: "center", kind: "box", cell: () => "" },
+  { id: "notes", label: "Notes", hint: "Blank, for a pen", width: "2.2in", cell: () => "" },
+];
+
+/** What the sheet carried before it could be chosen — so somebody who
+ *  never opens the picker gets the worksheet they had. */
+const DEFAULT_PRINT_COLUMNS = ["name", "activity", "email", "remove", "notes"];
+
 /** Print the roster as a worksheet. One button, three orders: the order is
  *  the only thing that changes how the sheet is worked — by surname to
  *  match a directory, by first name to match how people are known, by
@@ -1107,13 +1150,38 @@ function PrintMenu({
   disabled,
   count,
   onPrint,
+  picked,
+  setPicked,
 }: {
   open: boolean;
   setOpen: (v: string | null) => void;
   disabled: boolean;
   count: number;
   onPrint: (by: PrintSort) => void;
+  /** Column ids, in print order. Order is the list's order. */
+  picked: string[];
+  setPicked: (ids: string[]) => void;
 }) {
+  const drag = useRef<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+
+  const chosen = picked
+    .map((id) => PRINT_COLUMNS.find((c) => c.id === id))
+    .filter((c): c is (typeof PRINT_COLUMNS)[number] => !!c);
+  const rest = PRINT_COLUMNS.filter((c) => !picked.includes(c.id));
+
+  /** Drop `drag` before `id`, or at the end when id is null. */
+  function dropOn(id: string | null) {
+    const from = drag.current;
+    drag.current = null;
+    setOver(null);
+    if (!from) return;
+    const next = picked.filter((p) => p !== from);
+    const at = id === null ? next.length : next.indexOf(id);
+    next.splice(at < 0 ? next.length : at, 0, from);
+    setPicked(next);
+  }
+
   return (
     <div className="relative" onClick={(e) => e.stopPropagation()}>
       <button
@@ -1123,7 +1191,7 @@ function PrintMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         className="flex items-center gap-2 rounded-md border border-border-soft bg-bg px-3 py-1.5 text-[13px] hover:bg-bg-elev-2 disabled:opacity-50"
-        title="A printable worksheet of the rows showing now: name, last activity, a box to tick for removal, room for notes"
+        title="A printable worksheet of the rows showing now — choose its columns and their order"
       >
         <svg
           width="14"
@@ -1134,8 +1202,7 @@ function PrintMenu({
           strokeWidth="2"
           aria-hidden="true"
         >
-          <path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2" />
-          <path d="M6 14h12v7H6z" />
+          <path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-2M6 14h12v7H6z" />
         </svg>
         Print
         <span className="text-xs opacity-70">▾</span>
@@ -1143,9 +1210,99 @@ function PrintMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+6px)] z-30 w-[270px] rounded-lg border border-border-soft bg-bg-elev p-1.5 shadow-xl"
+          className="absolute right-0 top-[calc(100%+6px)] z-30 w-[330px] rounded-lg border border-border-soft bg-bg-elev p-1.5 shadow-xl"
         >
           <div className="px-2 pt-1 pb-1.5 text-[10px] uppercase tracking-wider text-subtle">
+            Columns — drag to reorder
+          </div>
+          <ul className="px-1 space-y-0.5 max-h-[220px] overflow-y-auto">
+            {chosen.map((c) => (
+              <li
+                key={c.id}
+                draggable
+                onDragStart={() => {
+                  drag.current = c.id;
+                }}
+                onDragOver={(e) => {
+                  if (!drag.current) return;
+                  e.preventDefault();
+                  setOver(c.id);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  dropOn(c.id);
+                }}
+                className={`flex items-center gap-2 rounded px-1.5 py-1 cursor-grab active:cursor-grabbing ${
+                  over === c.id ? "ring-1 ring-accent" : "hover:bg-bg-elev-2"
+                }`}
+              >
+                <span className="text-subtle select-none" aria-hidden="true">
+                  ⠿
+                </span>
+                <input
+                  type="checkbox"
+                  checked
+                  onChange={() => setPicked(picked.filter((p) => p !== c.id))}
+                  aria-label={`Leave ${c.label} off the sheet`}
+                  className="accent-[var(--accent)]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="text-[13px] block truncate">{c.label}</span>
+                  <span className="text-[10px] text-subtle block truncate">
+                    {c.hint}
+                  </span>
+                </span>
+              </li>
+            ))}
+            {/* The tail, so something can be dragged past the last row. */}
+            <li
+              onDragOver={(e) => {
+                if (drag.current) {
+                  e.preventDefault();
+                  setOver("__end");
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                dropOn(null);
+              }}
+              className={`h-2 rounded ${over === "__end" ? "ring-1 ring-accent" : ""}`}
+            />
+          </ul>
+
+          {rest.length > 0 && (
+            <>
+              <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-subtle">
+                Not on the sheet
+              </div>
+              <ul className="px-1 space-y-0.5 max-h-[150px] overflow-y-auto">
+                {rest.map((c) => (
+                  <li key={c.id}>
+                    <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-bg-elev-2 cursor-pointer">
+                      <span className="w-[9px]" aria-hidden="true" />
+                      <input
+                        type="checkbox"
+                        checked={false}
+                        onChange={() => setPicked([...picked, c.id])}
+                        aria-label={`Add ${c.label} to the sheet`}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="text-[13px] block truncate text-muted">
+                          {c.label}
+                        </span>
+                        <span className="text-[10px] text-subtle block truncate">
+                          {c.hint}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-subtle border-t border-border-soft mt-1.5">
             {count.toLocaleString()} {count === 1 ? "member" : "members"}, sorted by
           </div>
           {PRINT_SORTS.map((o) => (
@@ -1153,16 +1310,22 @@ function PrintMenu({
               key={o.id}
               type="button"
               role="menuitem"
+              disabled={picked.length === 0}
               onClick={() => {
                 setOpen(null);
                 onPrint(o.id);
               }}
-              className="w-full text-left rounded px-2 py-1.5 hover:bg-bg-elev-2"
+              className="w-full text-left rounded px-2 py-1.5 hover:bg-bg-elev-2 disabled:opacity-40"
             >
               <div className="text-[13px] font-medium">{o.label}</div>
               <div className="text-[11px] text-subtle leading-snug">{o.hint}</div>
             </button>
           ))}
+          {picked.length === 0 && (
+            <p className="px-2 pb-1 text-[11px] text-warn-soft-fg">
+              Tick at least one column.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -1176,6 +1339,7 @@ function printRoster(
   by: PrintSort,
   membershipType: string,
   readout: string,
+  columnIds: string[],
 ) {
   const key = (s: string | null) => (s ?? "").toLocaleLowerCase();
   const byName = (a: AuditPersonRow, b: AuditPersonRow, firstFirst: boolean) => {
@@ -1197,28 +1361,37 @@ function printRoster(
   const nameFor = (r: AuditPersonRow) =>
     by === "last" && r.lastName && r.firstName ? `${r.lastName}, ${r.firstName}` : r.fullName;
   const label = PRINT_SORTS.find((s) => s.id === by)?.label.toLowerCase() ?? by;
+  const cols = columnIds
+    .map((id) => PRINT_COLUMNS.find((c) => c.id === id))
+    .filter((c): c is (typeof PRINT_COLUMNS)[number] => !!c);
+  if (cols.length === 0) return;
+
+  // One column has to take the slack or the table will not fill the page.
+  // Person if it is on the sheet, otherwise whichever is widest.
+  const flex =
+    cols.findIndex((c) => c.id === "name") >= 0
+      ? cols.findIndex((c) => c.id === "name")
+      : cols.reduce(
+          (best, c, i) =>
+            parseFloat(c.width ?? "0") > parseFloat(cols[best].width ?? "0") ? i : best,
+          0,
+        );
+
   printDocument({
     title: `Membership audit — ${membershipType}s`,
     subtitle: `Tick anyone who should come off the roster, and note why`,
     meta: [...(readout !== "everything" ? [readout] : []), `Sorted by ${label}`],
-    columns: [
-      { label: "Person" },
-      { label: "Last activity", width: "1.05in" },
-      { label: "Email opened", width: "0.9in" },
-      { label: "Remove", width: "0.6in", align: "center", kind: "box" },
-      // Blank for a pen, except for the household, printed small.
-      { label: "Notes", width: "2.95in", aside: true },
-    ],
+    columns: cols.map((c, i) => ({
+      label: c.label,
+      ...(i === flex ? {} : c.width ? { width: c.width } : {}),
+      ...(c.align ? { align: c.align } : {}),
+      ...(c.kind ? { kind: c.kind } : {}),
+      ...(c.aside ? { aside: true } : {}),
+    })),
     sections: [
       {
         rows: sorted.map((r) => ({
-          cells: [
-            nameFor(r),
-            agoLabel(r.daysSince),
-            agoLabel(r.emailDaysSince),
-            "",
-            householdNote(r),
-          ],
+          cells: cols.map((c) => c.cell(r, nameFor)),
         })),
       },
     ],
