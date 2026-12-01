@@ -59,6 +59,7 @@ export const PAGE_REGISTRY: Record<string, PageDef> = {
 
   // Audit & data hygiene
   "audit-membership": { href: "/membership-audit", defaultLabel: "Membership audit", activeAliases: ["Membership audit"], description: "Flags member rows that look wrong — deceased, moved out of area, status=inactive, junk names, and duplicates where BOTH records are the same membership type (the ones that inflate the count) — with a CSV export of PCO profile links so you can fix them upstream." },
+  "membership-cleanup": { href: "/membership-cleanup", defaultLabel: "Membership cleanup", activeAliases: ["Membership cleanup"], description: "Upload the staff-marked printout of the membership audit (Here / Gone / handwritten notes) and see every answer lined up against the current roster — with conflicts and unmatched names called out so you know who to inactivate, follow up on, or fix in PCO." },
   "audit-membership-fit": { href: "/audit/membership-fit", defaultLabel: "Membership fit audit", activeAliases: ["Membership fit"], description: "One tab per membership type, each with the requirements for staying in it, checked against real activity — giving, groups, teams, serving, check-ins, events, forms. Catches contributors who now attend, first-time visitors on their fortieth visit, \u201cformer\u201d members still serving, and members with nothing on record." },
   "audit-duplicates": { href: "/audit/duplicates", defaultLabel: "Duplicate audit", activeAliases: ["Duplicate audit"], description: "Same-name people paired up with the reasons they're likely the same person (matching email, birthdate, address) vs. a parent/child household. Skips inactive-only pairs and flags active+inactive ones that may be returning." },
   "audit-names": { href: "/audit/names", defaultLabel: "Name audit", activeAliases: ["Name audit"], description: "Records whose name looks wrong — empty, punctuation-only, digits, single-letter, or repeated characters. Catches placeholder rows and test accounts. System-use accounts are ignored." },
@@ -171,7 +172,7 @@ export const DEFAULT_NAV_CONFIG: NavConfig = {
       mode: "top",
       icon: "checklist",
       blurb: "Find and clean up bad records so the rest of the app stays trustworthy.",
-      items: [P("audit-membership"), P("audit-membership-fit"), P("audit-duplicates"), P("audit-names"), P("audit-pushpay"), P("inactive-audit")],
+      items: [P("audit-membership"), P("membership-cleanup"), P("audit-membership-fit"), P("audit-duplicates"), P("audit-names"), P("audit-pushpay"), P("inactive-audit")],
     },
     {
       id: "reports",
