@@ -8,6 +8,7 @@ import {
   type NavConfig,
   type NavGroup,
   type NavItemRef,
+  type NavItemShowsOn,
   type NavShowsOn,
   type Portal,
 } from "@/lib/nav-registry";
@@ -69,6 +70,21 @@ export function NavEditor({
     .map((s) => s.slice("portal:".length));
   const selectedPortalId: string | null =
     selectedPortalIds.length === 1 ? selectedPortalIds[0] : null;
+  // "Filtered" means the tab shows on every portal AND each item can
+  // be narrowed per portal. Only then do we show the "Select portals"
+  // chip rail on each page card.
+  const selectedTabIsFiltered = selected?.showsOn?.includes("filtered") ?? false;
+
+  function setItemShowsOn(itemIndex: number, next: NavItemShowsOn[]) {
+    mutate((gs) => {
+      const it = gs[selIndex].items[itemIndex];
+      if (next.length === 0) {
+        delete it.showsOn;
+      } else {
+        it.showsOn = next;
+      }
+    });
+  }
   const selectedPortal = selectedPortalId
     ? portals.find((p) => p.id === selectedPortalId) ?? null
     : null;
@@ -345,6 +361,15 @@ export function NavEditor({
                         <span className="font-semibold text-sm truncate">{itemLabel(it)}</span>
                       </div>
                       <div className="text-[11px] text-subtle mt-1 line-clamp-2">{itemDesc(it)}</div>
+                      {selectedTabIsFiltered ? (
+                        <div className="mt-2.5 pt-2 border-t border-border-softer border-dashed">
+                          <PageShowsOnRail
+                            portals={portals}
+                            selected={(it.showsOn ?? []) as NavItemShowsOn[]}
+                            onChange={(next) => setItemShowsOn(ii, next)}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -412,6 +437,7 @@ function ShowsOnChipFilter({
   const allOptions: Array<{ value: NavShowsOn; label: string; group: "Special" | "Portals" }> = [
     { value: "all", label: "All", group: "Special" },
     { value: "admin", label: "Admin", group: "Special" },
+    { value: "filtered", label: "Filtered", group: "Special" },
     ...sortedPortals.map((p) => ({
       value: `portal:${p.id}` as NavShowsOn,
       label: p.label,
@@ -499,6 +525,130 @@ function ShowsOnChipFilter({
               </div>
             );
           })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Per-page portal filter, rendered inline at the bottom of a page card
+ *  only when the containing tab is in "filtered" mode. Empty = page
+ *  shows on every portal the tab shows on; any chips narrow it to those
+ *  portals. Options sort alphabetically. */
+function PageShowsOnRail({
+  portals,
+  selected,
+  onChange,
+}: {
+  portals: Portal[];
+  selected: NavItemShowsOn[];
+  onChange: (next: NavItemShowsOn[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    function onDoc(e: MouseEvent) {
+      if (!wrapRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+  const sortedPortals = portals.slice().sort((a, b) => a.label.localeCompare(b.label));
+  const labelOf = (v: string) => {
+    const id = v.slice("portal:".length);
+    return sortedPortals.find((p) => p.id === id)?.label ?? id;
+  };
+  const unselected = sortedPortals
+    .map((p) => `portal:${p.id}` as NavItemShowsOn)
+    .filter((v) => !selected.includes(v));
+  const q = query.trim().toLowerCase();
+  const suggestions = q
+    ? unselected.filter((v) => labelOf(v).toLowerCase().includes(q))
+    : unselected;
+  function add(v: NavItemShowsOn) {
+    if (selected.includes(v)) return;
+    onChange([...selected, v]);
+    setQuery("");
+    inputRef.current?.focus();
+  }
+  function remove(v: NavItemShowsOn) {
+    onChange(selected.filter((x) => x !== v));
+  }
+  function openPicker() {
+    setOpen(true);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
+  return (
+    <div ref={wrapRef} className="relative" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-wrap items-center gap-1">
+        {selected.map((v) => (
+          <span
+            key={v}
+            className="inline-flex items-center gap-1 bg-accent-soft-bg text-accent-soft-fg rounded-full px-2 py-0.5 text-[11px]"
+          >
+            {labelOf(v)}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); remove(v); }}
+              aria-label={`Remove ${labelOf(v)}`}
+              className="opacity-70 hover:opacity-100 text-[10px]"
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+        {unselected.length > 0 ? (
+          <button
+            type="button"
+            onClick={openPicker}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] border border-dashed border-border-soft text-subtle hover:text-accent hover:border-accent cursor-pointer"
+          >
+            {selected.length === 0 ? "＋ Select portals" : "＋"}
+          </button>
+        ) : null}
+      </div>
+      {open && unselected.length > 0 ? (
+        <div className="absolute z-40 left-0 right-0 mt-1 bg-bg-elev border border-border-soft rounded-lg shadow-lg">
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && suggestions.length > 0) {
+                e.preventDefault();
+                add(suggestions[0]);
+              } else if (e.key === "Escape") {
+                setOpen(false);
+                setQuery("");
+              }
+            }}
+            placeholder="Filter portals…"
+            className="w-full bg-transparent text-xs px-3 py-1.5 border-b border-border-softer focus:outline-none placeholder:text-subtle"
+          />
+          <div className="max-h-48 overflow-y-auto">
+            {suggestions.length === 0 ? (
+              <div className="px-3 py-2 text-[11px] text-subtle">
+                Nothing matches &ldquo;{query}&rdquo;.
+              </div>
+            ) : (
+              suggestions.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => add(v)}
+                  className="w-full text-left text-xs px-3 py-1.5 hover:bg-bg-elev-2 cursor-pointer"
+                >
+                  {labelOf(v)}
+                </button>
+              ))
+            )}
+          </div>
         </div>
       ) : null}
     </div>

@@ -59,10 +59,17 @@ function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {
     if (d) describe.set(p.slug, d);
   }
 
+  const isPortal = target.startsWith("portal:");
   const sections: GallerySection[] = [];
   for (const g of config.groups) {
     const on = g.showsOn ?? ["all"];
-    if (!on.includes(target)) continue;
+    // Match: direct hit on the target, or — for portal views — the
+    // "filtered" wildcard which means "show this tab on every portal
+    // and let each item decide per-portal whether to appear".
+    const direct = on.includes(target);
+    const viaFiltered = isPortal && on.includes("filtered");
+    if (!direct && !viaFiltered) continue;
+
     const links: GalleryLink[] = [];
     const seen = new Set<string>();
     const add = (l: GalleryLink) => {
@@ -71,6 +78,12 @@ function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {
       links.push(l);
     };
     for (const it of g.items) {
+      // Per-item filter only applies in a portal view AND only when the
+      // tab is in "filtered" mode. In other modes every item shows.
+      if (isPortal && viaFiltered) {
+        const itemOn = it.showsOn;
+        if (itemOn && itemOn.length > 0 && !itemOn.includes(target as `portal:${string}`)) continue;
+      }
       if (it.kind === "page") {
         const def = PAGE_REGISTRY[it.pageKey];
         if (!def) continue;

@@ -123,18 +123,28 @@ export type NavMode = "top" | "drill";
  *  back-compat on previously-saved configs. */
 export type NavSurface = "hub" | "settings";
 export type NavItemRef =
-  | { kind: "page"; pageKey: string }
-  | { kind: "builder"; slug: string; label: string };
+  | { kind: "page"; pageKey: string; showsOn?: NavItemShowsOn[] }
+  | { kind: "builder"; slug: string; label: string; showsOn?: NavItemShowsOn[] };
 
-/** Where a NavGroup (layer) shows up.
- *   - "all"           — the home hub, when the user isn't inside a portal
+/** Where a NavGroup (tab) shows up. A tab's showsOn is a SET of these:
+ *   - "all"           — the home hub
  *   - "admin"         — the Settings page's hub
- *   - "portal:<id>"   — only in the left nav of that specific portal
+ *   - "filtered"      — every portal, with per-page filtering (see
+ *                       NavItemRef.showsOn below). Set this when the
+ *                       same tab belongs on all portals but some pages
+ *                       inside it should only appear in specific ones.
+ *   - "portal:<id>"   — this one portal only, no per-page filtering
  *
- *  Mutually exclusive on purpose: when the user opens a portal, the
- *  home-hub layers go away so the view shows only that portal's work.
- *  Admins still reach Settings through the top-right menu regardless. */
-export type NavShowsOn = "all" | "admin" | `portal:${string}`;
+ *  "filtered" and "portal:<id>" occupy the same dimension (the portal
+ *  axis); the UI treats them as mutually exclusive. "all" and "admin"
+ *  are independent — a tab can be on the home hub and in a portal at
+ *  once. */
+export type NavShowsOn = "all" | "admin" | "filtered" | `portal:${string}`;
+
+/** Per-item visibility. Only applies when the containing tab's showsOn
+ *  includes "filtered". Empty or missing = "show in every portal the
+ *  tab shows in" (the default). Non-empty = only in these portals. */
+export type NavItemShowsOn = `portal:${string}`;
 
 export interface Portal {
   id: string;
@@ -180,6 +190,28 @@ export interface NavConfig {
  *  configs saved before the unified field existed. */
 function surfaceToShowsOn(surface: NavSurface | undefined): NavShowsOn {
   return surface === "settings" ? "admin" : "all";
+}
+
+/** Keep only `portal:<id>` entries that name a real portal. Returns
+ *  undefined when nothing survives, so the key is omitted from the JSON. */
+function sanitizeItemShowsOn(
+  raw: unknown,
+  validPortalIds: Set<string>,
+): NavItemShowsOn[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: NavItemShowsOn[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    if (typeof r !== "string") continue;
+    if (!r.startsWith("portal:")) continue;
+    const pid = r.slice("portal:".length);
+    if (!validPortalIds.has(pid)) continue;
+    const v = `portal:${pid}` as NavItemShowsOn;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out.length ? out : undefined;
 }
 
 /** Bumped when DEFAULT_NAV_CONFIG grows groups that an already-saved config
@@ -314,15 +346,22 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
     if (Array.isArray(gg.items)) {
       for (const it of gg.items) {
         if (!it || typeof it !== "object") continue;
-        const ii = it as { kind?: unknown; pageKey?: unknown; slug?: unknown; label?: unknown };
+        const ii = it as {
+          kind?: unknown;
+          pageKey?: unknown;
+          slug?: unknown;
+          label?: unknown;
+          showsOn?: unknown;
+        };
+        const itemShowsOn = sanitizeItemShowsOn(ii.showsOn, validPortalIds);
         if (ii.kind === "page" && typeof ii.pageKey === "string" && PAGE_REGISTRY[ii.pageKey]) {
           if (seenItem.has("p:" + ii.pageKey)) continue;
           seenItem.add("p:" + ii.pageKey);
-          items.push({ kind: "page", pageKey: ii.pageKey });
+          items.push({ kind: "page", pageKey: ii.pageKey, ...(itemShowsOn ? { showsOn: itemShowsOn } : {}) });
         } else if (ii.kind === "builder" && typeof ii.slug === "string" && ii.slug.trim()) {
           if (seenItem.has("b:" + ii.slug)) continue;
           seenItem.add("b:" + ii.slug);
-          items.push({ kind: "builder", slug: ii.slug.trim(), label: typeof ii.label === "string" ? ii.label : ii.slug });
+          items.push({ kind: "builder", slug: ii.slug.trim(), label: typeof ii.label === "string" ? ii.label : ii.slug, ...(itemShowsOn ? { showsOn: itemShowsOn } : {}) });
         }
       }
     }
@@ -345,7 +384,7 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
     for (const r of rawShowsOnList) {
       if (typeof r !== "string") continue;
       let value: NavShowsOn | null = null;
-      if (r === "all" || r === "admin") {
+      if (r === "all" || r === "admin" || r === "filtered") {
         value = r;
       } else {
         const pid = r.startsWith("portal:")
