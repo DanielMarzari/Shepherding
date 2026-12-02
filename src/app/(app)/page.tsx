@@ -16,6 +16,8 @@ import {
   getRecentMovement,
   getShepherdWorkload,
 } from "@/lib/dashboard-read";
+import { listPortals, resolveCurrentPortal } from "@/lib/portal-context";
+import { enterPortalAction } from "./portals/actions";
 import { RefreshSnapshotsButton } from "./refresh-button";
 import { SnapshotStaleNotice } from "./snapshot-stale-notice";
 
@@ -27,6 +29,8 @@ export default async function HomePage() {
   const staleNotice = getStaleSnapshotNotice(session.orgId);
   const hubSections = buildHubSections(session.orgId);
   const pinned = getPinnedKeys(session.orgId, session.user.id);
+  const currentPortal = await resolveCurrentPortal(session.orgId);
+  const portals = currentPortal === null ? listPortals(session.orgId) : [];
   return (
     <AppShell active="Home" breadcrumb="Home" rail={false}>
       <div className="px-5 md:px-7 py-7">
@@ -70,6 +74,8 @@ export default async function HomePage() {
             isAdmin={session.role === "admin"}
           />
         )}
+
+        {portals.length > 0 ? <PortalPicker portals={portals} /> : null}
 
         <Suspense fallback={<TopStatsSkeleton />}>
           <TopStats orgId={session.orgId} />
@@ -117,6 +123,52 @@ export default async function HomePage() {
         />
       </div>
     </AppShell>
+  );
+}
+
+// ─── Portal picker (shown only when not in a portal) ─────────────
+
+function PortalPicker({
+  portals,
+}: {
+  portals: Array<{ id: string; label: string; blurb?: string }>;
+}) {
+  return (
+    <Card className="mb-6 p-5">
+      <div className="flex items-baseline justify-between gap-3 mb-3">
+        <div>
+          <h2 className="text-sm font-semibold">Open a portal</h2>
+          <p className="text-xs text-muted mt-0.5">
+            Switch into a scoped view — the left nav swaps to just that
+            portal&apos;s pages until you leave.
+          </p>
+        </div>
+        <Link
+          href="/portals"
+          className="text-xs text-accent hover:underline shrink-0"
+        >
+          See all →
+        </Link>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        {portals.map((p) => (
+          <form key={p.id} action={enterPortalAction}>
+            <input type="hidden" name="id" value={p.id} />
+            <button
+              type="submit"
+              className="w-full text-left rounded-lg border border-border-soft bg-bg-elev-2/40 p-3 hover:border-accent hover:bg-accent-soft-bg transition-colors"
+            >
+              <div className="text-sm font-medium">{p.label}</div>
+              {p.blurb ? (
+                <div className="text-[11px] text-muted mt-1 line-clamp-2">
+                  {p.blurb}
+                </div>
+              ) : null}
+            </button>
+          </form>
+        ))}
+      </div>
+    </Card>
   );
 }
 
