@@ -3,11 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { requireOrg } from "@/lib/auth";
 import {
+  CC_TEST_LIST_NAME,
+  CcPushError,
   CleanupExportError,
   CleanupUploadError,
   buildEmailExport,
   emailExportToCsv,
+  pushScopeToConstantContact,
   replaceFeedbackFromCsv,
+  type CcPushResult,
   type EmailScope,
   type UploadResult,
 } from "@/lib/membership-cleanup";
@@ -78,6 +82,38 @@ export async function exportEmailsAction(scope: EmailScope): Promise<EmailExport
         : e instanceof Error
           ? e.message
           : "Couldn't build the email list.";
+    return { ok: false, error: msg };
+  }
+}
+
+export type CcPushResponse =
+  | { ok: true; scope: EmailScope; result: CcPushResult }
+  | { ok: false; error: string };
+
+export async function pushToConstantContactAction(
+  scope: EmailScope,
+): Promise<CcPushResponse> {
+  const session = await requireOrg();
+  if (session.role !== "admin") {
+    return { ok: false, error: "Admins only." };
+  }
+  // Hardcoded test list name for the first run. When Dan is ready to
+  // let this write to a per-filter named list, this becomes an argument
+  // the caller passes.
+  try {
+    const result = await pushScopeToConstantContact(
+      session.orgId,
+      scope,
+      CC_TEST_LIST_NAME,
+    );
+    return { ok: true, scope, result };
+  } catch (e) {
+    const msg =
+      e instanceof CcPushError
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : "Couldn't push to Constant Contact.";
     return { ok: false, error: msg };
   }
 }

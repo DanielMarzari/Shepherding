@@ -4,7 +4,9 @@ import { useMemo, useState, useTransition } from "react";
 import { Card, Pill } from "@/components/ui";
 import {
   exportEmailsAction,
+  pushToConstantContactAction,
   uploadFeedbackAction,
+  type CcPushResponse,
   type EmailExportResponse,
   type UploadResponse,
 } from "./actions";
@@ -29,6 +31,8 @@ export function CleanupBoard({
   const [uploadResponse, setUploadResponse] = useState<UploadResponse | null>(null);
   const [exportPending, startExport] = useTransition();
   const [exportResponse, setExportResponse] = useState<EmailExportResponse | null>(null);
+  const [ccPending, startCc] = useTransition();
+  const [ccResponse, setCcResponse] = useState<CcPushResponse | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
@@ -58,6 +62,21 @@ export function CleanupBoard({
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
+    });
+  }
+
+  function pushToConstantContact(scope: EmailScope, count: number) {
+    const ok = window.confirm(
+      `Push ${count} ${scope === "all" ? "" : scope + " "}member${count === 1 ? "" : "s"} to Constant Contact as list "Shepherdly Test"?\n\n` +
+        "The list is reused if it already exists; no contacts or lists " +
+        "are deleted. You can delete the list from Constant Contact " +
+        "when you're done reviewing.",
+    );
+    if (!ok) return;
+    setCcResponse(null);
+    startCc(async () => {
+      const r = await pushToConstantContactAction(scope);
+      setCcResponse(r);
     });
   }
 
@@ -170,23 +189,41 @@ export function CleanupBoard({
           />
         </div>
         {isAdmin ? (
-          <button
-            type="button"
-            onClick={() => downloadEmails(exportScope)}
-            disabled={exportPending || exportSize === 0}
-            className="text-xs px-3 py-1.5 rounded border border-border-soft hover:border-accent hover:text-accent disabled:opacity-50"
-            title={
-              exportSize === 0
-                ? "Nothing to export at this filter."
-                : `Download the ${exportSize} ${exportScope === "all" ? "" : exportScope + " "}member${exportSize === 1 ? "" : "s"} as a CSV of emails.`
-            }
-          >
-            {exportPending ? "Fetching…" : `Download emails (${exportSize})`}
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => downloadEmails(exportScope)}
+              disabled={exportPending || exportSize === 0}
+              className="text-xs px-3 py-1.5 rounded border border-border-soft hover:border-accent hover:text-accent disabled:opacity-50"
+              title={
+                exportSize === 0
+                  ? "Nothing to export at this filter."
+                  : `Download the ${exportSize} ${exportScope === "all" ? "" : exportScope + " "}member${exportSize === 1 ? "" : "s"} as a CSV of emails.`
+              }
+            >
+              {exportPending ? "Fetching…" : `Download emails (${exportSize})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => pushToConstantContact(exportScope, exportSize)}
+              disabled={ccPending || exportSize === 0}
+              className="text-xs px-3 py-1.5 rounded border border-border-soft hover:border-accent hover:text-accent disabled:opacity-50"
+              title={
+                exportSize === 0
+                  ? "Nothing to push at this filter."
+                  : `Create or reuse the Shepherdly Test list in Constant Contact and add the ${exportSize} current ${exportScope === "all" ? "" : exportScope + " "}member${exportSize === 1 ? "" : "s"}.`
+              }
+            >
+              {ccPending
+                ? "Pushing…"
+                : `Push to Constant Contact test list (${exportSize})`}
+            </button>
+          </>
         ) : null}
       </div>
 
       {exportResponse ? <ExportFeedback response={exportResponse} /> : null}
+      {ccResponse ? <CcPushFeedback response={ccResponse} /> : null}
 
       <Card className="p-0 overflow-x-auto">
         <table className="w-full text-sm">
@@ -496,6 +533,63 @@ function ExportFeedback({ response }: { response: EmailExportResponse }) {
                 …and {response.missing.length - 50} more
               </li>
             ) : null}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function CcPushFeedback({ response }: { response: CcPushResponse }) {
+  if (!response.ok) {
+    return (
+      <div className="text-sm text-bad-soft-fg bg-bad-soft-bg rounded px-3 py-2">
+        {response.error}
+      </div>
+    );
+  }
+  const r = response.result;
+  return (
+    <div className="text-xs text-muted space-y-1 bg-good-soft-bg rounded px-3 py-2">
+      <div className="text-good-soft-fg">
+        {r.listExisted ? "Added to" : "Created"} list{" "}
+        <span className="font-medium">&ldquo;{r.listName}&rdquo;</span> (CC id{" "}
+        <code className="text-fg">{r.listId}</code>).{" "}
+        {r.added.length} contact
+        {r.added.length === 1 ? "" : "s"} upserted.
+      </div>
+      {r.missingEmail.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer">
+            {r.missingEmail.length} member
+            {r.missingEmail.length === 1 ? " had" : "s had"} no email on PCO
+          </summary>
+          <ul className="list-disc ml-5 mt-1">
+            {r.missingEmail.slice(0, 50).map((m) => (
+              <li key={m.pcoId}>
+                <a href={`/people/${m.pcoId}`} className="hover:underline">
+                  {m.fullName}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {r.rejected.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer text-bad-soft-fg">
+            {r.rejected.length} rejected by Constant Contact
+          </summary>
+          <ul className="list-disc ml-5 mt-1">
+            {r.rejected.slice(0, 50).map((m, i) => (
+              <li key={i}>
+                <a href={`/people/${m.pcoId}`} className="hover:underline">
+                  {m.fullName}
+                </a>{" "}
+                <span className="text-subtle">· {m.email}</span>
+                <div className="text-[11px] text-subtle">{m.reason}</div>
+              </li>
+            ))}
           </ul>
         </details>
       ) : null}

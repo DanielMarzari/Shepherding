@@ -3,6 +3,7 @@ import { getDb } from "./db";
 import { getMembershipAudit } from "./membership-audit";
 import { PCOClient, type PCOResource } from "./pco-client";
 import { getDecryptedCreds } from "./pco";
+import { ccApiGet, ccApiPost } from "./constant-contact";
 
 /** The /membership-cleanup page: every Member from the audit shown
  *  beside staff's marks on the printed sheet, so the admin can see where
@@ -339,6 +340,205 @@ export function emailExportToCsv(ex: EmailExport): string {
     lines.push([esc(r.fullName), esc(r.email), esc(r.staffMark ?? "")].join(","));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";
+}
+
+// ── Constant Contact push ────────────────────────────────────────────
+
+/** First-run test list name. Hardcoded so Dan can identify and delete
+ *  the test list himself. Nothing here deletes anything in CC. */
+export const CC_TEST_LIST_NAME = "Shepherdly Test";
+
+export interface CcPushResult {
+  listId: string;
+  listName: string;
+  /** True when the list already existed with this name (we reused it);
+   *  false when we created it just now. */
+  listExisted: boolean;
+  /** Members we successfully upserted into CC and added to the list.
+   *  One row per email address — a member with two PCO emails gets two. */
+  added: Array<{ pcoId: string; fullName: string; email: string; contactId: string | null }>;
+  /** Members matching the scope with no email on PCO. */
+  missingEmail: Array<{ pcoId: string; fullName: string }>;
+  /** Email addresses CC rejected (malformed, blocked, etc). */
+  rejected: Array<{ pcoId: string; fullName: string; email: string; reason: string }>;
+}
+
+export class CcPushError extends Error {}
+
+interface CcListLookup {
+  lists?: Array<{ list_id: string; name: string }>;
+}
+interface CcListCreateResponse {
+  list_id: string;
+  name: string;
+}
+interface CcSignupResponse {
+  contact_id?: string;
+}
+
+/** Find a list by exact name match. CC's `GET /contact_lists` paginates;
+ *  we bail out early once we see a match since a list name is unique
+ *  within an account. */
+async function findCcListByName(
+  orgId: number,
+  name: string,
+): Promise<{ list_id: string; name: string } | null> {
+  const want = name.trim().toLowerCase();
+  // Pull up to 1000 lists. The church's account is small; the paging
+  // is here only so a mega-tenant wouldn't silently miss one.
+  let after: string | null = null;
+  for (let i = 0; i < 20; i++) {
+    const path = `/contact_lists?limit=500&include_count=false${after ? `&cursor=${encodeURIComponent(after)}` : ""}`;
+    const res = await ccApiGet<CcListLookup & { _links?: { next?: { href?: string } } }>(
+      orgId,
+      path,
+    );
+    if (!res.ok) {
+      throw new CcPushError(
+        `Looking up Constant Contact lists failed (${res.status}): ${res.error}`,
+      );
+    }
+    for (const l of res.data.lists ?? []) {
+      if ((l.name ?? "").trim().toLowerCase() === want) return l;
+    }
+    const nextHref = (res.data as { _links?: { next?: { href?: string } } })._links?.next?.href;
+    if (!nextHref) return null;
+    const m = /cursor=([^&]+)/.exec(nextHref);
+    if (!m) return null;
+    after = decodeURIComponent(m[1]);
+  }
+  return null;
+}
+
+async function createCcList(
+  orgId: number,
+  name: string,
+): Promise<{ list_id: string; name: string }> {
+  const res = await ccApiPost<CcListCreateResponse>(orgId, "/contact_lists", {
+    name,
+    description: "Created by Shepherdly for testing the membership-cleanup → Constant Contact export.",
+    favorite: false,
+  });
+  if (!res.ok) {
+    throw new CcPushError(
+      `Creating "${name}" in Constant Contact failed (${res.status}): ${res.error}`,
+    );
+  }
+  return res.data;
+}
+
+/** Upsert a contact and add it to a list via CC's sign-up-form endpoint,
+ *  which is the only v3 call that creates if-new and updates if-exists
+ *  in a single round-trip. Uses permission_to_send=implicit on the
+ *  reasoning that these are the church's own members and we're pushing
+ *  from an admin, not from a public form. */
+async function upsertCcContactWithListMembership(
+  orgId: number,
+  args: {
+    email: string;
+    firstName: string | null;
+    lastName: string | null;
+    listId: string;
+  },
+): Promise<{ contactId: string | null }> {
+  const body: Record<string, unknown> = {
+    email_address: args.email,
+    list_memberships: [args.listId],
+  };
+  if (args.firstName) body.first_name = args.firstName.slice(0, 50);
+  if (args.lastName) body.last_name = args.lastName.slice(0, 50);
+  const res = await ccApiPost<CcSignupResponse>(
+    orgId,
+    "/contacts/sign_up_form",
+    body,
+  );
+  if (!res.ok) {
+    throw new CcPushError(
+      `Adding ${args.email} failed (${res.status}): ${res.error}`,
+    );
+  }
+  return { contactId: res.data.contact_id ?? null };
+}
+
+/** Push the current filter's members into a named CC list.
+ *
+ *  Idempotent on the list (reused by name when it already exists) and
+ *  on the contacts (sign_up_form upserts by email and silently no-ops
+ *  when a contact is already on the list). Nothing here deletes
+ *  anything in Constant Contact — the admin is the only one who can
+ *  undo the test list. */
+export async function pushScopeToConstantContact(
+  orgId: number,
+  scope: EmailScope,
+  listName: string,
+): Promise<CcPushResult> {
+  const summary = getCleanupSummary(orgId);
+  const matching = rowsMatchingScope(summary, scope);
+  if (matching.length === 0) {
+    throw new CcPushError("No members match that filter — nothing to push.");
+  }
+
+  // 1. Find or create the list.
+  let list = await findCcListByName(orgId, listName);
+  let listExisted = true;
+  if (!list) {
+    list = await createCcList(orgId, listName);
+    listExisted = false;
+  }
+
+  // 2. Fetch emails for the filtered members from PCO. Same path as
+  //    the CSV export uses — PCO is the only place we have plaintext.
+  const emails = await fetchEmailsFromPco(
+    orgId,
+    matching.map((r) => r.pcoId),
+  );
+
+  // 3. Upsert each contact and attach to the list. Done one at a time
+  //    because CC's rate limits (4 req/sec on standard tier) are not
+  //    worth a batching dance for the handful of rows a test list
+  //    will carry.
+  const added: CcPushResult["added"] = [];
+  const missingEmail: CcPushResult["missingEmail"] = [];
+  const rejected: CcPushResult["rejected"] = [];
+  for (const r of matching) {
+    const addrs = emails.get(r.pcoId) ?? [];
+    if (addrs.length === 0) {
+      missingEmail.push({ pcoId: r.pcoId, fullName: r.fullName });
+      continue;
+    }
+    for (const email of addrs) {
+      try {
+        const { contactId } = await upsertCcContactWithListMembership(orgId, {
+          email,
+          firstName: r.firstName,
+          lastName: r.lastName,
+          listId: list.list_id,
+        });
+        added.push({
+          pcoId: r.pcoId,
+          fullName: r.fullName,
+          email,
+          contactId,
+        });
+      } catch (e) {
+        rejected.push({
+          pcoId: r.pcoId,
+          fullName: r.fullName,
+          email,
+          reason: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+  }
+
+  return {
+    listId: list.list_id,
+    listName: list.name,
+    listExisted,
+    added,
+    missingEmail,
+    rejected,
+  };
 }
 
 /** Staff and audit disagree in a way worth looking at before anybody

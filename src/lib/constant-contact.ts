@@ -269,6 +269,43 @@ export async function ccApiGet<T = unknown>(orgId: number, path: string): Promis
   return { ok: true, data };
 }
 
+/** POST a Constant Contact v3 API path with a fresh bearer token.
+ *
+ *  The sync historically only read; this adds minimal write support so
+ *  /membership-cleanup can push a filtered list of members into a CC
+ *  contact list. The scope the OAuth already asks for (`contact_data`,
+ *  see CC_SCOPES above) includes both read and write — no re-auth
+ *  needed. Nothing here deletes anything in Constant Contact. */
+export async function ccApiPost<T = unknown>(
+  orgId: number,
+  path: string,
+  body: unknown,
+): Promise<CcApiResult<T>> {
+  const token = await getCcAccessToken(orgId);
+  if (!token) return { ok: false, status: 401, error: "Not connected to Constant Contact." };
+  let res: Response;
+  try {
+    res = await fetch(`${CC_API_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch (e) {
+    return { ok: false, status: 0, error: e instanceof Error ? e.message : "request failed" };
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    return { ok: false, status: res.status, error: body.slice(0, 400) || res.statusText };
+  }
+  const data = (await res.json().catch(() => ({}))) as T;
+  return { ok: true, data };
+}
+
 // ─── Auto-sync schedule (mirrors PCO) ────────────────────────────────
 export interface CcSyncSettings {
   enabled: boolean;
