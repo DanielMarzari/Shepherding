@@ -64,11 +64,20 @@ export function NavEditor({
     if (it.kind === "page") onSelectedPages.add(it.pageKey);
     else onSelectedSlugs.add(it.slug);
   }
-  const unassignedRegistry = Object.keys(PAGE_REGISTRY).filter((k) => !onSelectedPages.has(k));
+  // Alphabetical by the label shown on the chip, so the picker is skimmable
+  // rather than ordered by whatever insertion the registry happened to see.
+  const unassignedRegistry = Object.keys(PAGE_REGISTRY)
+    .filter((k) => !onSelectedPages.has(k))
+    .sort((a, b) =>
+      PAGE_REGISTRY[a].defaultLabel.localeCompare(PAGE_REGISTRY[b].defaultLabel),
+    );
   // Builder slugs and registry page keys are SEPARATE namespaces, so a builder
   // page must not be judged by whether its slug happens to collide with a page
   // key.
-  const availableBuilder = builderPages.filter((p) => !onSelectedSlugs.has(p.slug));
+  const availableBuilder = builderPages
+    .filter((p) => !onSelectedSlugs.has(p.slug))
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title));
 
   const mutate = (fn: (gs: NavGroup[]) => void) => {
     const next = clone(groups);
