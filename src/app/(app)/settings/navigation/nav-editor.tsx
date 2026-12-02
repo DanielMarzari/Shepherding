@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   DEFAULT_NAV_CONFIG,
   NAV_CONFIG_VERSION,
@@ -421,9 +421,11 @@ function HomeIcon({ filled }: { filled: boolean }) {
 }
 
 /** Portals management at the top of the Nav Builder. Each portal is a
- *  name plus an optional description; assign layers to it via each
- *  layer's Shows-on dropdown, and mark the landing page by clicking the
- *  home icon on a page card inside one of this portal's layers. */
+ *  name plus an optional description, rendered as a compact card in a
+ *  three-across grid alongside a dashed "+ Add" tile. Assign layers to
+ *  the portal via each layer's Shows-on dropdown, and mark the landing
+ *  page by clicking the home icon on a page card inside one of this
+ *  portal's layers. */
 function PortalsPanel({
   portals,
   mutate,
@@ -432,6 +434,17 @@ function PortalsPanel({
   mutate: (fn: (ps: Portal[]) => void) => void;
 }) {
   const [open, setOpen] = useState(portals.length > 0);
+  const [justAddedId, setJustAddedId] = useState<string | null>(null);
+
+  function addPortal() {
+    const id = `portal-${portals.length}-${Math.random().toString(36).slice(2, 7)}`;
+    mutate((ps) => {
+      ps.push({ id, label: "New portal" });
+    });
+    setJustAddedId(id);
+    setOpen(true);
+  }
+
   return (
     <div className="rounded-xl border border-border-soft overflow-hidden">
       <button
@@ -448,79 +461,107 @@ function PortalsPanel({
         <span className="text-xs text-subtle">{open ? "Hide" : "Show"}</span>
       </button>
       {open ? (
-        <div className="p-4 space-y-3">
+        <div className="p-4">
           {portals.length === 0 ? (
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted mb-3">
               A portal is a named view the left nav swaps into when a
-              visitor opens it on <code>/portals</code>. Create one here,
-              then assign layers to it with each layer&apos;s Shows-on
-              dropdown, and click the home icon on a page card to mark
-              that page as the portal&apos;s landing.
+              visitor opens it on <code>/portals</code>. Create one with
+              the tile, then assign layers to it with each layer&apos;s
+              Shows-on dropdown and click the home icon on a page card
+              to mark that page as its landing.
             </p>
-          ) : (
-            <ul className="space-y-1.5">
-              {portals.map((p, i) => (
-                <li
-                  key={p.id}
-                  className="rounded-lg border border-border-soft px-3 py-1.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={p.label}
-                      onChange={(e) =>
-                        mutate((ps) => {
-                          ps[i].label = e.target.value;
-                        })
-                      }
-                      aria-label="Portal name"
-                      className="flex-1 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        mutate((ps) => {
-                          ps.splice(i, 1);
-                        })
-                      }
-                      aria-label={`Delete ${p.label}`}
-                      className="text-subtle hover:text-warn-soft-fg text-xs"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <input
-                    value={p.blurb ?? ""}
-                    onChange={(e) =>
-                      mutate((ps) => {
-                        ps[i].blurb = e.target.value.trim()
-                          ? e.target.value
-                          : undefined;
-                      })
-                    }
-                    placeholder="Description (optional)"
-                    aria-label="Portal description"
-                    className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5 mt-0.5 placeholder:text-subtle"
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              mutate((ps) => {
-                ps.push({
-                  id: `portal-${ps.length}-${Math.random().toString(36).slice(2, 7)}`,
-                  label: "New portal",
-                });
-              })
-            }
-            className="text-sm px-3 py-1.5 rounded-lg border border-dashed border-border-soft text-accent hover:border-accent hover:bg-accent-soft-bg cursor-pointer"
-          >
-            + Add a portal
-          </button>
+          ) : null}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {portals.map((p, i) => (
+              <PortalCard
+                key={p.id}
+                portal={p}
+                autoFocus={justAddedId === p.id}
+                onDidFocus={() => setJustAddedId(null)}
+                onChange={(patch) =>
+                  mutate((ps) => {
+                    Object.assign(ps[i], patch);
+                  })
+                }
+                onDelete={() =>
+                  mutate((ps) => {
+                    ps.splice(i, 1);
+                  })
+                }
+              />
+            ))}
+            <AddPortalTile onClick={addPortal} />
+          </div>
         </div>
       ) : null}
     </div>
+  );
+}
+
+function PortalCard({
+  portal,
+  autoFocus,
+  onDidFocus,
+  onChange,
+  onDelete,
+}: {
+  portal: Portal;
+  autoFocus: boolean;
+  onDidFocus: () => void;
+  onChange: (patch: Partial<Portal>) => void;
+  onDelete: () => void;
+}) {
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (autoFocus && nameRef.current) {
+      nameRef.current.focus();
+      nameRef.current.select();
+      onDidFocus();
+    }
+  }, [autoFocus, onDidFocus]);
+  return (
+    <div className="group relative rounded-lg border border-border-soft bg-bg-elev-2/40 p-3 hover:border-border-strong transition-colors">
+      <button
+        type="button"
+        onClick={onDelete}
+        aria-label={`Delete ${portal.label}`}
+        className="absolute top-2 right-2 text-subtle hover:text-warn-soft-fg text-xs opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+      >
+        ✕
+      </button>
+      <input
+        ref={nameRef}
+        value={portal.label}
+        onChange={(e) => onChange({ label: e.target.value })}
+        aria-label="Portal name"
+        placeholder="Portal name"
+        className="w-full bg-transparent text-sm font-medium focus:outline-none focus:bg-bg rounded px-1 py-0.5 pr-6 placeholder:text-subtle"
+      />
+      <textarea
+        value={portal.blurb ?? ""}
+        onChange={(e) =>
+          onChange({
+            blurb: e.target.value.trim() ? e.target.value : undefined,
+          })
+        }
+        rows={2}
+        placeholder="Description (optional)"
+        aria-label="Portal description"
+        className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg rounded px-1 py-0.5 mt-1 resize-none placeholder:text-subtle"
+      />
+    </div>
+  );
+}
+
+function AddPortalTile({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="rounded-lg border border-dashed border-border-soft p-3 text-accent hover:border-accent hover:bg-accent-soft-bg flex flex-col items-center justify-center gap-1 cursor-pointer min-h-[86px] transition-colors"
+    >
+      <span className="text-xl leading-none">＋</span>
+      <span className="text-xs">Add a portal</span>
+    </button>
   );
 }
