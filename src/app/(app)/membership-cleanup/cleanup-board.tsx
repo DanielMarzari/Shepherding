@@ -739,6 +739,5 @@ function isConflictClient(r: CleanupRow): boolean {
   ) {
     return true;
   }
-  if (r.isGone && r.laneCount > 0) return true;
   return false;
 }

@@ -660,9 +660,27 @@ export async function pushScopeToConstantContact(
 }
 
 /** Staff and audit disagree in a way worth looking at before anybody
- *  edits PCO. Exported so the UI can use the same rule for its filter. */
+ *  edits PCO. Exported so the UI can use the same rule for its filter.
+ *
+ *  Two cases, both about the staff-marked sheet being internally or
+ *  externally inconsistent:
+ *
+ *    1. The sheet has BOTH Here and Gone ticked — a transcription slip
+ *       (or two reviewers disagreed on the paper), either way someone
+ *       has to read the row again.
+ *
+ *    2. The sheet marked Here, but PCO's record has them Deceased,
+ *       Moved out of area, or Inactive. If staff are right, PCO is
+ *       wrong. If PCO is right, staff are seeing someone else by the
+ *       same name.
+ *
+ *  Explicitly NOT a conflict: "Gone on the sheet, still in an engagement
+ *  lane". A person's lane membership comes from person_activity, which
+ *  can keep somebody flagged in a lane years after their last touch —
+ *  and this page shows Members whose last touch was over a year ago, so
+ *  lane status tells us nothing about whether they're still around. */
 export function isConflictRow(r: CleanupRow): boolean {
-  if (r.isHere && r.isGone) return true; // sheet marked both
+  if (r.isHere && r.isGone) return true;
   if (
     r.isHere &&
     (r.flags.includes("Deceased") ||
@@ -671,7 +689,6 @@ export function isConflictRow(r: CleanupRow): boolean {
   ) {
     return true;
   }
-  if (r.isGone && r.laneCount > 0) return true;
   return false;
 }
 
