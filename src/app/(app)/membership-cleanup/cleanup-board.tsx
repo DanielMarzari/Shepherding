@@ -2,22 +2,21 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { Card, Pill } from "@/components/ui";
-import { uploadFeedbackAction, type UploadResponse } from "./actions";
+import {
+  exportEmailsAction,
+  uploadFeedbackAction,
+  type EmailExportResponse,
+  type UploadResponse,
+} from "./actions";
 import type {
   CleanupRow,
   CleanupSummary,
+  EmailScope,
   NonMemberFeedbackRow,
   UnmatchedFeedbackRow,
 } from "@/lib/membership-cleanup";
 
-type Filter =
-  | "all"
-  | "feedback"
-  | "no-feedback"
-  | "here"
-  | "gone"
-  | "flagged"
-  | "conflicts";
+type Filter = "all" | "here" | "gone" | "unknown" | "mark" | "emeritus" | "conflicts";
 
 export function CleanupBoard({
   summary,
@@ -26,34 +25,70 @@ export function CleanupBoard({
   summary: CleanupSummary;
   isAdmin: boolean;
 }) {
-  const [pending, startTransition] = useTransition();
-  const [response, setResponse] = useState<UploadResponse | null>(null);
+  const [uploadPending, startUpload] = useTransition();
+  const [uploadResponse, setUploadResponse] = useState<UploadResponse | null>(null);
+  const [exportPending, startExport] = useTransition();
+  const [exportResponse, setExportResponse] = useState<EmailExportResponse | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
   function handleUpload(form: HTMLFormElement) {
     const data = new FormData(form);
-    setResponse(null);
-    startTransition(async () => {
+    setUploadResponse(null);
+    startUpload(async () => {
       const r = await uploadFeedbackAction(data);
-      setResponse(r);
+      setUploadResponse(r);
       if (r.ok) form.reset();
+    });
+  }
+
+  function downloadEmails(scope: EmailScope) {
+    setExportResponse(null);
+    startExport(async () => {
+      const r = await exportEmailsAction(scope);
+      setExportResponse(r);
+      if (r.ok) {
+        const blob = new Blob([r.csv], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `membership-${scope}-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
     });
   }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return summary.rows.filter((r) => {
-      if (filter === "feedback" && r.staff === null) return false;
-      if (filter === "no-feedback" && r.staff !== null) return false;
-      if (filter === "here" && !r.staff?.isHere) return false;
-      if (filter === "gone" && !r.staff?.isGone) return false;
-      if (filter === "flagged" && r.flags.length === 0) return false;
+      if (filter === "here" && !r.isHere) return false;
+      if (filter === "gone" && !r.isGone) return false;
+      if (filter === "unknown" && !r.isUnknown) return false;
+      if (filter === "mark" && !(r.staffMark && r.staffMark.length > 0)) return false;
+      if (filter === "emeritus" && !r.isEmeritus) return false;
       if (filter === "conflicts" && !isConflictClient(r)) return false;
       if (q && !r.fullName.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [summary.rows, filter, search]);
+
+  // What scope the "Download emails" button downloads: whatever the
+  // current filter points at, with "all" meaning the whole roster.
+  const exportScope: EmailScope =
+    filter === "here" || filter === "gone" || filter === "unknown" ||
+    filter === "mark" || filter === "emeritus"
+      ? filter
+      : "all";
+  const exportSize =
+    filter === "here" ? summary.totals.here
+    : filter === "gone" ? summary.totals.gone
+    : filter === "unknown" ? summary.totals.unknown
+    : filter === "mark" ? summary.totals.withMark
+    : filter === "emeritus" ? summary.totals.emeritus
+    : summary.totals.members;
 
   return (
     <div className="space-y-5">
@@ -81,43 +116,28 @@ export function CleanupBoard({
             />
             <button
               type="submit"
-              disabled={pending}
+              disabled={uploadPending}
               className="px-3 py-1.5 rounded bg-accent text-[var(--accent-fg)] text-sm font-medium disabled:opacity-50"
             >
-              {pending ? "Uploading…" : "Upload"}
+              {uploadPending ? "Uploading…" : "Upload"}
             </button>
           </form>
-          {response ? <UploadFeedback response={response} /> : null}
+          {uploadResponse ? <UploadFeedback response={uploadResponse} /> : null}
         </Card>
       ) : null}
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <StatCard label="Members" value={summary.totals.members} />
-        <StatCard label="Flagged by audit" value={summary.totals.flagged} tone="warn" />
-        <StatCard label="With staff feedback" value={summary.totals.withFeedback} tone="accent" />
-        <StatCard label="Marked here" value={summary.totals.here} tone="good" />
-        <StatCard label="Marked gone" value={summary.totals.gone} tone="warn" />
-        <StatCard
-          label="Conflicts"
-          value={summary.totals.conflicts}
-          tone="bad"
-          hint="Staff and audit disagree"
-        />
+        <StatCard label="Here" value={summary.totals.here} tone="good" />
+        <StatCard label="Gone" value={summary.totals.gone} tone="warn" />
+        <StatCard label="Unknown" value={summary.totals.unknown} tone="muted" />
+        <StatCard label="With staff mark" value={summary.totals.withMark} />
+        <StatCard label="Emeritus" value={summary.totals.emeritus} tone="accent" />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <FilterChip current={filter} value="all" set={setFilter}>
           All <span className="text-subtle">· {summary.totals.members}</span>
-        </FilterChip>
-        <FilterChip current={filter} value="feedback" set={setFilter}>
-          With feedback{" "}
-          <span className="text-subtle">· {summary.totals.withFeedback}</span>
-        </FilterChip>
-        <FilterChip current={filter} value="no-feedback" set={setFilter}>
-          No feedback{" "}
-          <span className="text-subtle">
-            · {summary.totals.members - summary.totals.withFeedback}
-          </span>
         </FilterChip>
         <FilterChip current={filter} value="here" set={setFilter}>
           Here <span className="text-subtle">· {summary.totals.here}</span>
@@ -125,8 +145,16 @@ export function CleanupBoard({
         <FilterChip current={filter} value="gone" set={setFilter}>
           Gone <span className="text-subtle">· {summary.totals.gone}</span>
         </FilterChip>
-        <FilterChip current={filter} value="flagged" set={setFilter}>
-          Flagged <span className="text-subtle">· {summary.totals.flagged}</span>
+        <FilterChip current={filter} value="unknown" set={setFilter}>
+          Unknown <span className="text-subtle">· {summary.totals.unknown}</span>
+        </FilterChip>
+        <FilterChip current={filter} value="mark" set={setFilter}>
+          Has mark{" "}
+          <span className="text-subtle">· {summary.totals.withMark}</span>
+        </FilterChip>
+        <FilterChip current={filter} value="emeritus" set={setFilter}>
+          Emeritus{" "}
+          <span className="text-subtle">· {summary.totals.emeritus}</span>
         </FilterChip>
         <FilterChip current={filter} value="conflicts" set={setFilter}>
           Conflicts{" "}
@@ -141,18 +169,35 @@ export function CleanupBoard({
             className="w-full bg-transparent border border-border-soft rounded px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent/30"
           />
         </div>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => downloadEmails(exportScope)}
+            disabled={exportPending || exportSize === 0}
+            className="text-xs px-3 py-1.5 rounded border border-border-soft hover:border-accent hover:text-accent disabled:opacity-50"
+            title={
+              exportSize === 0
+                ? "Nothing to export at this filter."
+                : `Download the ${exportSize} ${exportScope === "all" ? "" : exportScope + " "}member${exportSize === 1 ? "" : "s"} as a CSV of emails.`
+            }
+          >
+            {exportPending ? "Fetching…" : `Download emails (${exportSize})`}
+          </button>
+        ) : null}
       </div>
+
+      {exportResponse ? <ExportFeedback response={exportResponse} /> : null}
 
       <Card className="p-0 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-bg-elev-2 text-xs text-muted">
             <tr>
               <th className="text-left font-medium px-3 py-2">Name</th>
-              <th className="text-left font-medium px-3 py-2">Audit flags</th>
-              <th className="text-left font-medium px-3 py-2">Lanes</th>
-              <th className="text-left font-medium px-3 py-2">Last activity</th>
-              <th className="text-left font-medium px-3 py-2">Staff said</th>
-              <th className="text-left font-medium px-3 py-2">Note</th>
+              <th className="text-center font-medium px-3 py-2">Here</th>
+              <th className="text-center font-medium px-3 py-2">Gone</th>
+              <th className="text-center font-medium px-3 py-2">Unknown</th>
+              <th className="text-left font-medium px-3 py-2">Staff mark</th>
+              <th className="text-center font-medium px-3 py-2">Emeritus</th>
             </tr>
           </thead>
           <tbody>
@@ -198,86 +243,48 @@ function Row({ r }: { r: CleanupRow }) {
   return (
     <tr className="border-t border-border-softer">
       <td className="px-3 py-2">
-        <a href={`/people/${r.pcoId}`} className="text-fg hover:underline">
-          {r.fullName}
-        </a>
+        <div className="flex items-center gap-2">
+          <a href={`/people/${r.pcoId}`} className="text-fg hover:underline">
+            {r.fullName}
+          </a>
+          {conflict ? <Pill tone="bad">conflict</Pill> : null}
+          {r.flags.length > 0 ? (
+            <span
+              className="text-[11px] text-subtle"
+              title={r.flags.join(", ")}
+            >
+              · {r.flags.length} audit flag
+              {r.flags.length === 1 ? "" : "s"}
+            </span>
+          ) : null}
+        </div>
       </td>
-      <td className="px-3 py-2">
-        {r.flags.length > 0 ? (
-          <div className="flex flex-wrap gap-1">
-            {r.flags.map((f) => (
-              <Pill key={f} tone={flagTone(f)}>
-                {f}
-              </Pill>
-            ))}
-          </div>
-        ) : (
-          <span className="text-subtle">—</span>
-        )}
+      <td className="px-3 py-2 text-center">{r.isHere ? <Tick tone="good" /> : null}</td>
+      <td className="px-3 py-2 text-center">{r.isGone ? <Tick tone="warn" /> : null}</td>
+      <td className="px-3 py-2 text-center">
+        {r.isUnknown ? <Tick tone="muted" /> : null}
       </td>
-      <td className="px-3 py-2 tnum">
-        {r.laneCount > 0 ? r.laneCount : <span className="text-subtle">0</span>}
+      <td className="px-3 py-2 text-muted">{r.staffMark ?? ""}</td>
+      <td className="px-3 py-2 text-center">
+        {r.isEmeritus ? <Tick tone="accent" /> : null}
       </td>
-      <td className="px-3 py-2 text-muted">
-        {r.lastActivityAt ? (
-          <LastActivity at={r.lastActivityAt} daysSince={r.daysSince} />
-        ) : (
-          <span className="text-subtle">never</span>
-        )}
-      </td>
-      <td className="px-3 py-2">
-        <StaffSaid r={r} conflict={conflict} />
-      </td>
-      <td className="px-3 py-2 text-muted">{r.staff?.note ?? ""}</td>
     </tr>
   );
 }
 
-function StaffSaid({ r, conflict }: { r: CleanupRow; conflict: boolean }) {
-  if (!r.staff) return <span className="text-subtle">no mark</span>;
-  if (r.staff.isHere && r.staff.isGone) {
-    return <Pill tone="bad">Both ticked</Pill>;
-  }
-  if (r.staff.isHere) {
-    return (
-      <span className="inline-flex items-center gap-1 flex-wrap">
-        <Pill tone="good">Here</Pill>
-        {conflict ? <Pill tone="warn">audit flagged</Pill> : null}
-      </span>
-    );
-  }
-  if (r.staff.isGone) {
-    return (
-      <span className="inline-flex items-center gap-1 flex-wrap">
-        <Pill tone="warn">Gone</Pill>
-        {conflict ? <Pill tone="warn">still engaged</Pill> : null}
-      </span>
-    );
-  }
-  return <span className="text-subtle">seen, no mark</span>;
-}
-
-function LastActivity({
-  at,
-  daysSince,
-}: {
-  at: string;
-  daysSince: number | null;
-}) {
-  const d = new Date(at);
-  if (!Number.isFinite(d.getTime())) return <>{at}</>;
-  const when = d.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+function Tick({ tone }: { tone: "good" | "warn" | "muted" | "accent" }) {
+  const color =
+    tone === "good"
+      ? "text-good-soft-fg"
+      : tone === "warn"
+        ? "text-warn-soft-fg"
+        : tone === "accent"
+          ? "text-accent-soft-fg"
+          : "text-muted";
   return (
-    <>
-      {when}
-      {daysSince !== null ? (
-        <span className="text-subtle"> · {daysSince}d ago</span>
-      ) : null}
-    </>
+    <span className={`inline-block font-semibold ${color}`} aria-label="yes">
+      ✓
+    </span>
   );
 }
 
@@ -450,31 +457,63 @@ function UploadFeedback({ response }: { response: UploadResponse }) {
   );
 }
 
-function flagTone(flag: string): "warn" | "bad" | "muted" {
-  if (flag === "Deceased" || flag === "Moved out of area") return "bad";
-  if (
-    flag === "Inactive in PCO" ||
-    flag === "Possible duplicate" ||
-    flag === "No name on record"
-  ) {
-    return "warn";
+function ExportFeedback({ response }: { response: EmailExportResponse }) {
+  if (!response.ok) {
+    return (
+      <div className="text-sm text-bad-soft-fg bg-bad-soft-bg rounded px-3 py-2">
+        {response.error}
+      </div>
+    );
   }
-  return "muted";
+  if (response.rows === 0 && response.missing.length === 0) {
+    return (
+      <div className="text-xs text-muted">Nothing to download at this filter.</div>
+    );
+  }
+  return (
+    <div className="text-xs text-muted space-y-1">
+      <div>
+        Downloaded {response.rows.toLocaleString()} email
+        {response.rows === 1 ? "" : "s"}.
+      </div>
+      {response.missing.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer">
+            {response.missing.length} member
+            {response.missing.length === 1 ? " had" : "s had"} no email on
+            PCO
+          </summary>
+          <ul className="list-disc ml-5 mt-1">
+            {response.missing.slice(0, 50).map((m) => (
+              <li key={m.pcoId}>
+                <a href={`/people/${m.pcoId}`} className="hover:underline">
+                  {m.fullName}
+                </a>
+              </li>
+            ))}
+            {response.missing.length > 50 ? (
+              <li className="text-subtle">
+                …and {response.missing.length - 50} more
+              </li>
+            ) : null}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
-/** Keep in sync with isConflictRow in src/lib/membership-cleanup.ts —
- *  can't import the server module here. */
+/** Keep in sync with isConflictRow in src/lib/membership-cleanup.ts. */
 function isConflictClient(r: CleanupRow): boolean {
-  if (!r.staff) return false;
-  if (r.staff.isHere && r.staff.isGone) return true;
+  if (r.isHere && r.isGone) return true;
   if (
-    r.staff.isHere &&
+    r.isHere &&
     (r.flags.includes("Deceased") ||
       r.flags.includes("Moved out of area") ||
       r.flags.includes("Inactive in PCO"))
   ) {
     return true;
   }
-  if (r.staff.isGone && r.laneCount > 0) return true;
+  if (r.isGone && r.laneCount > 0) return true;
   return false;
 }

@@ -1,6 +1,8 @@
 import "server-only";
 import { getDb } from "./db";
 import { getMembershipAudit } from "./membership-audit";
+import { PCOClient, type PCOResource } from "./pco-client";
+import { getDecryptedCreds } from "./pco";
 
 /** The /membership-cleanup page: every Member from the audit shown
  *  beside staff's marks on the printed sheet, so the admin can see where
@@ -28,15 +30,29 @@ export interface CleanupRow {
   lastName: string | null;
   /** From the audit: Deceased, Moved out of area, Inactive in PCO,
    *  Possible duplicate, No membership date, Name looks wrong, No name
-   *  on record. See membership-audit-shared.ts. */
+   *  on record. See membership-audit-shared.ts. Not shown by default
+   *  but kept for filters that cross-check the sheet against the audit. */
   flags: string[];
   /** How many of the five lanes this person touches right now. */
   laneCount: number;
   memberSince: string | null;
   lastActivityAt: string | null;
   daysSince: number | null;
-  /** Null when the sheet said nothing about this person. */
-  staff: StaffMark | null;
+  /** The sheet's Here column for this member. False when the sheet
+   *  didn't mention them at all. */
+  isHere: boolean;
+  /** The sheet's Gone column, same convention. */
+  isGone: boolean;
+  /** Neither column ticked — either staff left it blank or the row
+   *  wasn't on the sheet. For download-and-ask purposes, both read the
+   *  same: we don't know whether this person is still around. */
+  isUnknown: boolean;
+  /** The handwritten note, or null. */
+  staffMark: string | null;
+  /** "Emeritus" has appeared on the sheet as a handwritten mark — four
+   *  rows on the 2026-12-01 run. Surfaced as its own column because it
+   *  is a formal designation, not shorthand for Gone. */
+  isEmeritus: boolean;
 }
 
 export interface NonMemberFeedbackRow {
@@ -66,10 +82,12 @@ export interface CleanupSummary {
   refreshedAt: string | null;
   totals: {
     members: number;
-    flagged: number;
-    withFeedback: number;
     here: number;
     gone: number;
+    unknown: number;
+    withMark: number;
+    emeritus: number;
+    flagged: number;
     conflicts: number;
     unmatched: number;
     nonMember: number;
@@ -135,18 +153,27 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     }
   }
 
-  const rows: CleanupRow[] = audit.rows.map((r) => ({
-    pcoId: r.pcoId,
-    fullName: r.fullName,
-    firstName: r.firstName,
-    lastName: r.lastName,
-    flags: r.flags,
-    laneCount: r.laneCount,
-    memberSince: r.memberSince,
-    lastActivityAt: r.lastActivityAt,
-    daysSince: r.daysSince,
-    staff: byPersonId.get(r.pcoId) ?? null,
-  }));
+  const rows: CleanupRow[] = audit.rows.map((r) => {
+    const mark = byPersonId.get(r.pcoId) ?? null;
+    const isHere = mark?.isHere === true;
+    const isGone = mark?.isGone === true;
+    return {
+      pcoId: r.pcoId,
+      fullName: r.fullName,
+      firstName: r.firstName,
+      lastName: r.lastName,
+      flags: r.flags,
+      laneCount: r.laneCount,
+      memberSince: r.memberSince,
+      lastActivityAt: r.lastActivityAt,
+      daysSince: r.daysSince,
+      isHere,
+      isGone,
+      isUnknown: !isHere && !isGone,
+      staffMark: mark?.note ?? null,
+      isEmeritus: /\bemeritus\b/i.test(mark?.note ?? ""),
+    };
+  });
   // Surname sort — matches the printed sheet so Dan can skim them side by side.
   rows.sort((a, b) =>
     (a.lastName ?? "").localeCompare(b.lastName ?? "") ||
@@ -157,10 +184,12 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
 
   const totals = {
     members: rows.length,
+    here: rows.filter((r) => r.isHere).length,
+    gone: rows.filter((r) => r.isGone).length,
+    unknown: rows.filter((r) => r.isUnknown).length,
+    withMark: rows.filter((r) => r.staffMark && r.staffMark.length > 0).length,
+    emeritus: rows.filter((r) => r.isEmeritus).length,
     flagged: rows.filter((r) => r.flags.length > 0).length,
-    withFeedback: rows.filter((r) => r.staff !== null).length,
-    here: rows.filter((r) => r.staff?.isHere).length,
-    gone: rows.filter((r) => r.staff?.isGone).length,
     conflicts: rows.filter(isConflictRow).length,
     unmatched: unmatched.length,
     nonMember: nonMember.length,
@@ -177,20 +206,154 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
   };
 }
 
+// ── Email download ──────────────────────────────────────────────────
+
+export type EmailScope = "here" | "gone" | "unknown" | "mark" | "emeritus" | "all";
+
+export interface EmailExport {
+  scope: EmailScope;
+  rows: Array<{
+    pcoId: string;
+    fullName: string;
+    email: string;
+    staffMark: string | null;
+  }>;
+  /** Members matching the scope with no @-address on their PCO record. */
+  missing: Array<{ pcoId: string; fullName: string }>;
+}
+
+export class CleanupExportError extends Error {}
+
+function rowsMatchingScope(summary: CleanupSummary, scope: EmailScope): CleanupRow[] {
+  switch (scope) {
+    case "here":
+      return summary.rows.filter((r) => r.isHere);
+    case "gone":
+      return summary.rows.filter((r) => r.isGone);
+    case "unknown":
+      return summary.rows.filter((r) => r.isUnknown);
+    case "mark":
+      return summary.rows.filter((r) => r.staffMark && r.staffMark.length > 0);
+    case "emeritus":
+      return summary.rows.filter((r) => r.isEmeritus);
+    case "all":
+      return summary.rows;
+  }
+}
+
+/** Fetch the @-addresses PCO has on file for a set of person_ids.
+ *  PCO stores emails on their own records, not pco_person_emails (which
+ *  holds only HMAC hashes for look-up — no plaintext at rest). We never
+ *  store these; they live only in this one response. */
+async function fetchEmailsFromPco(
+  orgId: number,
+  personIds: string[],
+): Promise<Map<string, string[]>> {
+  const creds = getDecryptedCreds(orgId);
+  if (!creds) {
+    throw new CleanupExportError(
+      "PCO isn't connected — can't fetch emails without credentials.",
+    );
+  }
+  const client = new PCOClient({ appId: creds.appId, secret: creds.secret });
+
+  // Batch via `where[id]=1,2,…`. PCO accepts comma-separated id lists;
+  // 25 per call keeps the URL well under any proxy limit and still
+  // gets ~300 members in a dozen requests. The paginate helper handles
+  // its own backoff/rate limits.
+  const CHUNK = 25;
+  const emailsByPerson = new Map<string, string[]>();
+  for (let i = 0; i < personIds.length; i += CHUNK) {
+    const chunk = personIds.slice(i, i + CHUNK);
+    const path = `/people/v2/people?where[id]=${chunk.join(",")}&include=emails&per_page=100`;
+    for await (const { page } of client.paginate<PCOResource>(path)) {
+      const emailById = new Map<string, string>();
+      for (const inc of page.included ?? []) {
+        if (inc.type !== "Email") continue;
+        const addr = (inc.attributes as Record<string, unknown> | undefined)?.address;
+        if (typeof addr === "string" && addr.includes("@")) {
+          emailById.set(inc.id, addr.trim());
+        }
+      }
+      const arr = Array.isArray(page.data) ? page.data : [page.data];
+      for (const p of arr) {
+        const rels = p.relationships ?? {};
+        const emailRel = rels.emails?.data;
+        const ids: string[] = Array.isArray(emailRel)
+          ? emailRel.map((r) => r.id)
+          : emailRel
+            ? [emailRel.id]
+            : [];
+        const addrs: string[] = [];
+        for (const id of ids) {
+          const addr = emailById.get(id);
+          if (addr) addrs.push(addr);
+        }
+        if (addrs.length) emailsByPerson.set(p.id, [...new Set(addrs)]);
+      }
+    }
+  }
+  return emailsByPerson;
+}
+
+export async function buildEmailExport(
+  orgId: number,
+  scope: EmailScope,
+): Promise<EmailExport> {
+  const summary = getCleanupSummary(orgId);
+  const matching = rowsMatchingScope(summary, scope);
+  if (matching.length === 0) {
+    return { scope, rows: [], missing: [] };
+  }
+  const emails = await fetchEmailsFromPco(
+    orgId,
+    matching.map((r) => r.pcoId),
+  );
+  const rows: EmailExport["rows"] = [];
+  const missing: EmailExport["missing"] = [];
+  for (const r of matching) {
+    const addrs = emails.get(r.pcoId);
+    if (!addrs || addrs.length === 0) {
+      missing.push({ pcoId: r.pcoId, fullName: r.fullName });
+      continue;
+    }
+    for (const addr of addrs) {
+      rows.push({
+        pcoId: r.pcoId,
+        fullName: r.fullName,
+        email: addr,
+        staffMark: r.staffMark,
+      });
+    }
+  }
+  return { scope, rows, missing };
+}
+
+/** Render an EmailExport as a CSV string with a BOM so Excel picks up
+ *  UTF-8 on the first open. */
+export function emailExportToCsv(ex: EmailExport): string {
+  const esc = (v: string) =>
+    /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  const lines = ["Name,Email,Staff mark"];
+  for (const r of ex.rows) {
+    lines.push([esc(r.fullName), esc(r.email), esc(r.staffMark ?? "")].join(","));
+  }
+  return "﻿" + lines.join("\r\n") + "\r\n";
+}
+
 /** Staff and audit disagree in a way worth looking at before anybody
  *  edits PCO. Exported so the UI can use the same rule for its filter. */
 export function isConflictRow(r: CleanupRow): boolean {
-  if (!r.staff) return false;
-  if (r.staff.isHere && r.staff.isGone) return true; // sheet marked both
+  if (r.isHere && r.isGone) return true; // sheet marked both
   if (
-    r.staff.isHere &&
+    r.isHere &&
     (r.flags.includes("Deceased") ||
       r.flags.includes("Moved out of area") ||
       r.flags.includes("Inactive in PCO"))
   ) {
     return true;
   }
-  if (r.staff.isGone && r.laneCount > 0) return true;
+  if (r.isGone && r.laneCount > 0) return true;
   return false;
 }
 

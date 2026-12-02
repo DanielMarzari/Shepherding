@@ -3,8 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { requireOrg } from "@/lib/auth";
 import {
+  CleanupExportError,
   CleanupUploadError,
+  buildEmailExport,
+  emailExportToCsv,
   replaceFeedbackFromCsv,
+  type EmailScope,
   type UploadResult,
 } from "@/lib/membership-cleanup";
 
@@ -39,6 +43,41 @@ export async function uploadFeedbackAction(formData: FormData): Promise<UploadRe
         : e instanceof Error
           ? e.message
           : "Couldn't save that CSV.";
+    return { ok: false, error: msg };
+  }
+}
+
+export type EmailExportResponse =
+  | {
+      ok: true;
+      scope: EmailScope;
+      csv: string;
+      rows: number;
+      missing: Array<{ pcoId: string; fullName: string }>;
+    }
+  | { ok: false; error: string };
+
+export async function exportEmailsAction(scope: EmailScope): Promise<EmailExportResponse> {
+  const session = await requireOrg();
+  if (session.role !== "admin") {
+    return { ok: false, error: "Admins only." };
+  }
+  try {
+    const ex = await buildEmailExport(session.orgId, scope);
+    return {
+      ok: true,
+      scope: ex.scope,
+      csv: emailExportToCsv(ex),
+      rows: ex.rows.length,
+      missing: ex.missing,
+    };
+  } catch (e) {
+    const msg =
+      e instanceof CleanupExportError
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : "Couldn't build the email list.";
     return { ok: false, error: msg };
   }
 }
