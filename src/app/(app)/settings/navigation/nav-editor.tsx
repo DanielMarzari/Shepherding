@@ -520,7 +520,7 @@ function PortalCard({
     }
   }, [autoFocus, onDidFocus]);
   return (
-    <div className="group relative rounded-lg border border-border-soft bg-bg-elev-2/40 p-3 hover:border-border-strong transition-colors">
+    <div className="group relative rounded-lg border border-border-soft bg-bg-elev-2/40 p-3 hover:border-accent transition-colors">
       <button
         type="button"
         onClick={onDelete}
