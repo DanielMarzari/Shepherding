@@ -251,7 +251,7 @@ export function NavEditor({
                 aria-label="Tab name"
                 className="flex-1 min-w-0 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg rounded px-1 py-0.5"
               />
-              {g.showsOn?.includes("admin") && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
+              {g.showsOn?.includes("admin") && <span className="text-[10px] text-subtle" title="Shows on the Settings page (a special surface, not a portal)">⚙</span>}
               {g.showsOn?.some((s) => s.startsWith("portal:")) && (
                 <span className="text-[10px] text-subtle" title="Shows in a portal">⛪</span>
               )}
@@ -436,7 +436,11 @@ function ShowsOnChipFilter({
   const sortedPortals = portals.slice().sort((a, b) => a.label.localeCompare(b.label));
   const allOptions: Array<{ value: NavShowsOn; label: string; group: "Special" | "Portals" }> = [
     { value: "all", label: "All", group: "Special" },
-    { value: "admin", label: "Admin", group: "Special" },
+    // "Settings page" — the special surface shown at /settings, not a
+    // portal. Was labelled "Admin" before, which clashed with an admin
+    // portal somebody might name "Admin" and made the dropdown read
+    // identical for two different things.
+    { value: "admin", label: "Settings page", group: "Special" },
     { value: "filtered", label: "Filtered", group: "Special" },
     ...sortedPortals.map((p) => ({
       value: `portal:${p.id}` as NavShowsOn,
