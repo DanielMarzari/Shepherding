@@ -750,13 +750,28 @@ function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
   // duplicate record that never got its type fixed — counts as a second
   // candidate and the row goes to "ambiguous", even though the printed
   // sheet was generated from exactly this one Members list.
+  //
+  // When more than one Member shares the name, the sheet is the
+  // tiebreaker by construction: it comes from the audit's inactive
+  // filter, so the row on the sheet is the Member who's been quiet
+  // long enough to be on it. We pick the inactive candidate (no
+  // person_activity row OR last_activity_at older than a year). If TWO
+  // or more candidates fit that rule, the duplicate-of-a-duplicate case,
+  // and the row goes to ambiguous for the admin to resolve by hand.
   const lookup = db.prepare(
-    `SELECT pco_id FROM pco_people
-      WHERE org_id = ?
-        AND membership_type = ?
-        AND LOWER(TRIM(first_name)) = LOWER(TRIM(?))
-        AND LOWER(TRIM(last_name))  = LOWER(TRIM(?))`,
+    `SELECT p.pco_id          AS pcoId,
+            pa.last_activity_at AS lastActivityAt
+       FROM pco_people p
+       LEFT JOIN person_activity pa
+         ON pa.org_id = p.org_id AND pa.person_id = p.pco_id
+      WHERE p.org_id = ?
+        AND p.membership_type = ?
+        AND LOWER(TRIM(p.first_name)) = LOWER(TRIM(?))
+        AND LOWER(TRIM(p.last_name))  = LOWER(TRIM(?))`,
   );
+  const inactiveCutoffIso = new Date(
+    Date.now() - 365 * 24 * 60 * 60 * 1000,
+  ).toISOString();
   for (const row of parsed) {
     const pair = splitLastFirst(row.rawName);
     if (!pair) {
@@ -770,16 +785,18 @@ function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
     }
     const [lastName, firstName] = pair;
     const matches = lookup.all(orgId, MEMBERSHIP_TYPE, firstName, lastName) as Array<{
-      pco_id: string;
+      pcoId: string;
+      lastActivityAt: string | null;
     }>;
-    if (matches.length === 1) {
+    const picked = pickInactiveCandidate(matches, inactiveCutoffIso);
+    if (picked.kind === "one") {
       result.matched.push({
-        personId: matches[0].pco_id,
+        personId: picked.pcoId,
         isHere: row.isHere,
         isGone: row.isGone,
         note: row.note,
       });
-    } else if (matches.length === 0) {
+    } else if (picked.kind === "none") {
       result.unmatched.push({
         rawName: row.rawName,
         isHere: row.isHere,
@@ -787,7 +804,7 @@ function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
         note: row.note,
       });
     } else {
-      result.ambiguous.push({ rawName: row.rawName, count: matches.length });
+      result.ambiguous.push({ rawName: row.rawName, count: picked.count });
       result.unmatched.push({
         rawName: row.rawName,
         isHere: row.isHere,
@@ -797,6 +814,27 @@ function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
     }
   }
   return result;
+}
+
+/** Decide which of N same-named Members the sheet row belongs to. */
+function pickInactiveCandidate(
+  matches: Array<{ pcoId: string; lastActivityAt: string | null }>,
+  inactiveCutoffIso: string,
+):
+  | { kind: "one"; pcoId: string }
+  | { kind: "none" }
+  | { kind: "ambiguous"; count: number } {
+  if (matches.length === 0) return { kind: "none" };
+  if (matches.length === 1) return { kind: "one", pcoId: matches[0].pcoId };
+  const inactive = matches.filter(
+    (m) => m.lastActivityAt === null || m.lastActivityAt < inactiveCutoffIso,
+  );
+  if (inactive.length === 1) return { kind: "one", pcoId: inactive[0].pcoId };
+  // Either zero inactive (the whole group is active — the sheet still
+  // picked someone, we just can't tell which) or two-plus inactive
+  // (true duplicate). The count reported back is the total, so the
+  // admin sees how messy the row is.
+  return { kind: "ambiguous", count: matches.length };
 }
 
 /** Split "Lastname, Firstname" into its two halves. Returns null for
