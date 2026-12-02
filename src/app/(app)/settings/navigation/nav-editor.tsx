@@ -462,30 +462,45 @@ function MinistriesPanel({
               {ministries.map((m, i) => (
                 <li
                   key={m.id}
-                  className="flex items-center gap-2 rounded-lg border border-border-soft px-3 py-1.5"
+                  className="rounded-lg border border-border-soft px-3 py-1.5"
                 >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={m.label}
+                      onChange={(e) =>
+                        mutate((ms) => {
+                          ms[i].label = e.target.value;
+                        })
+                      }
+                      aria-label="Ministry name"
+                      className="flex-1 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        mutate((ms) => {
+                          ms.splice(i, 1);
+                        })
+                      }
+                      aria-label={`Delete ${m.label}`}
+                      className="text-subtle hover:text-warn-soft-fg text-xs"
+                    >
+                      ✕
+                    </button>
+                  </div>
                   <input
-                    value={m.label}
+                    value={m.blurb ?? ""}
                     onChange={(e) =>
                       mutate((ms) => {
-                        ms[i].label = e.target.value;
+                        ms[i].blurb = e.target.value.trim()
+                          ? e.target.value
+                          : undefined;
                       })
                     }
-                    aria-label="Ministry name"
-                    className="flex-1 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5"
+                    placeholder="Description (optional)"
+                    aria-label="Ministry description"
+                    className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5 mt-0.5 placeholder:text-subtle"
                   />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      mutate((ms) => {
-                        ms.splice(i, 1);
-                      })
-                    }
-                    aria-label={`Delete ${m.label}`}
-                    className="text-subtle hover:text-warn-soft-fg text-xs"
-                  >
-                    ✕
-                  </button>
                 </li>
               ))}
             </ul>
