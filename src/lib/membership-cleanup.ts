@@ -679,9 +679,15 @@ interface MatchResult {
 function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
   const db = getDb();
   const result: MatchResult = { matched: [], unmatched: [], ambiguous: [] };
+  // Scope the match to the audited membership type. Without this, the
+  // same first+last on an inactive non-Member — a former visitor, a
+  // duplicate record that never got its type fixed — counts as a second
+  // candidate and the row goes to "ambiguous", even though the printed
+  // sheet was generated from exactly this one Members list.
   const lookup = db.prepare(
     `SELECT pco_id FROM pco_people
       WHERE org_id = ?
+        AND membership_type = ?
         AND LOWER(TRIM(first_name)) = LOWER(TRIM(?))
         AND LOWER(TRIM(last_name))  = LOWER(TRIM(?))`,
   );
@@ -697,7 +703,7 @@ function matchRows(orgId: number, parsed: ParsedCsvRow[]): MatchResult {
       continue;
     }
     const [lastName, firstName] = pair;
-    const matches = lookup.all(orgId, firstName, lastName) as Array<{
+    const matches = lookup.all(orgId, MEMBERSHIP_TYPE, firstName, lastName) as Array<{
       pco_id: string;
     }>;
     if (matches.length === 1) {

@@ -19,6 +19,9 @@ import type {
 } from "@/lib/membership-cleanup";
 
 type Filter = "all" | "here" | "gone" | "unknown" | "mark" | "emeritus" | "conflicts";
+type SortCol = "name" | "here" | "gone" | "unknown" | "mark" | "emeritus";
+type SortDir = "asc" | "desc";
+interface SortState { col: SortCol; dir: SortDir }
 
 export function CleanupBoard({
   summary,
@@ -35,6 +38,7 @@ export function CleanupBoard({
   const [ccResponse, setCcResponse] = useState<CcPushResponse | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SortState>({ col: "name", dir: "asc" });
 
   function handleUpload(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -82,7 +86,7 @@ export function CleanupBoard({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return summary.rows.filter((r) => {
+    const matched = summary.rows.filter((r) => {
       if (filter === "here" && !r.isHere) return false;
       if (filter === "gone" && !r.isGone) return false;
       if (filter === "unknown" && !r.isUnknown) return false;
@@ -92,7 +96,48 @@ export function CleanupBoard({
       if (q && !r.fullName.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [summary.rows, filter, search]);
+    const sign = sort.dir === "asc" ? 1 : -1;
+    const byName = (a: CleanupRow, b: CleanupRow) =>
+      (a.lastName ?? "").localeCompare(b.lastName ?? "") ||
+      (a.firstName ?? "").localeCompare(b.firstName ?? "");
+    matched.sort((a, b) => {
+      let cmp = 0;
+      switch (sort.col) {
+        case "name":
+          cmp = byName(a, b);
+          break;
+        case "here":
+          cmp = Number(a.isHere) - Number(b.isHere);
+          break;
+        case "gone":
+          cmp = Number(a.isGone) - Number(b.isGone);
+          break;
+        case "unknown":
+          cmp = Number(a.isUnknown) - Number(b.isUnknown);
+          break;
+        case "mark":
+          cmp = (a.staffMark ?? "").localeCompare(b.staffMark ?? "");
+          break;
+        case "emeritus":
+          cmp = Number(a.isEmeritus) - Number(b.isEmeritus);
+          break;
+      }
+      // Stable tiebreak on surname so toggling the Here column doesn't
+      // scramble within same-value groups.
+      return cmp * sign || byName(a, b);
+    });
+    return matched;
+  }, [summary.rows, filter, search, sort]);
+
+  function toggleSort(col: SortCol) {
+    setSort((s) =>
+      s.col === col
+        ? { col, dir: s.dir === "asc" ? "desc" : "asc" }
+        : // Flags sort "yes first" on their first click by picking desc;
+          // name sorts A→Z.
+          { col, dir: col === "name" || col === "mark" ? "asc" : "desc" },
+    );
+  }
 
   // What scope the "Download emails" button downloads: whatever the
   // current filter points at, with "all" meaning the whole roster.
@@ -229,12 +274,12 @@ export function CleanupBoard({
         <table className="w-full text-sm">
           <thead className="bg-bg-elev-2 text-xs text-muted">
             <tr>
-              <th className="text-left font-medium px-3 py-2">Name</th>
-              <th className="text-center font-medium px-3 py-2">Here</th>
-              <th className="text-center font-medium px-3 py-2">Gone</th>
-              <th className="text-center font-medium px-3 py-2">Unknown</th>
-              <th className="text-left font-medium px-3 py-2">Staff mark</th>
-              <th className="text-center font-medium px-3 py-2">Emeritus</th>
+              <SortHeader align="left" col="name" sort={sort} onClick={toggleSort}>Name</SortHeader>
+              <SortHeader align="center" col="here" sort={sort} onClick={toggleSort}>Here</SortHeader>
+              <SortHeader align="center" col="gone" sort={sort} onClick={toggleSort}>Gone</SortHeader>
+              <SortHeader align="center" col="unknown" sort={sort} onClick={toggleSort}>Unknown</SortHeader>
+              <SortHeader align="left" col="mark" sort={sort} onClick={toggleSort}>Staff mark</SortHeader>
+              <SortHeader align="center" col="emeritus" sort={sort} onClick={toggleSort}>Emeritus</SortHeader>
             </tr>
           </thead>
           <tbody>
@@ -306,6 +351,39 @@ function Row({ r }: { r: CleanupRow }) {
         {r.isEmeritus ? <Tick tone="accent" /> : null}
       </td>
     </tr>
+  );
+}
+
+function SortHeader({
+  col,
+  sort,
+  onClick,
+  align,
+  children,
+}: {
+  col: SortCol;
+  sort: SortState;
+  onClick: (c: SortCol) => void;
+  align: "left" | "center";
+  children: React.ReactNode;
+}) {
+  const active = sort.col === col;
+  const arrow = active ? (sort.dir === "asc" ? "↑" : "↓") : "";
+  return (
+    <th
+      scope="col"
+      className={`font-medium px-3 py-2 ${align === "center" ? "text-center" : "text-left"}`}
+    >
+      <button
+        type="button"
+        onClick={() => onClick(col)}
+        className={`inline-flex items-center gap-1 hover:text-fg ${active ? "text-fg" : ""}`}
+        aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      >
+        {children}
+        {arrow ? <span className="text-subtle">{arrow}</span> : null}
+      </button>
+    </th>
   );
 }
 
