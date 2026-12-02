@@ -97,14 +97,21 @@ export async function AppShell({
   );
 }
 
-/** The "you are inside a ministry" pill in the top bar: the ministry's
- *  name, and a one-click form that posts to leaveMinistryAction. */
+/** The "you are inside a ministry" pill in the top bar.
+ *
+ *    - The label is a link to /ministries so the user can switch without
+ *      leaving the current context first.
+ *    - The Leave button clears the cookie and returns to the home hub. */
 function MinistryBadge({ name }: { name: string }) {
   return (
     <div className="hidden sm:flex items-center gap-1.5 text-xs">
-      <span className="px-2 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium">
+      <Link
+        href="/ministries"
+        className="px-2 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium hover:brightness-110"
+        title="Switch to a different ministry"
+      >
         {name}
-      </span>
+      </Link>
       <form action={leaveMinistryAction}>
         <button
           type="submit"

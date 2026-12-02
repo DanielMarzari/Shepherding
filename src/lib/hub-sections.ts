@@ -1,6 +1,6 @@
 import "server-only";
 import { resolveNavConfig } from "./nav-config-db";
-import { PAGE_REGISTRY, type NavSurface } from "./nav-registry";
+import { PAGE_REGISTRY, type NavShowsOn } from "./nav-registry";
 import { listNavPages } from "./builder";
 import { BUILDER_SEEDS } from "./builder-seeds";
 import type { GalleryLink, GallerySection } from "./gallery-types";
@@ -8,19 +8,13 @@ import type { GalleryLink, GallerySection } from "./gallery-types";
 /** Every layer of the hub, built from the org's nav config — the one thing
  *  /settings/navigation edits, so everything on the hub is editable there.
  *
- *  EVERY section here comes from a NavGroup, with no exceptions — a section
- *  conjured at render time is a section the Nav Builder cannot edit. Builder
- *  pages filed under a free-text "See more" heading used to be exactly that;
- *  resolveNavConfig now turns the heading into a real group instead.
- *
- *  Every item an admin places becomes a card — including Home and See more.
- *  Skipping those two meant the default "More" layer (whose only page IS See
- *  more) showed in the Nav Builder and rendered nowhere, and a Dashboard layer
- *  of two pages drew one card. The editor is supposed to look like the result.
- *  A layer marked surface:"settings" renders on /settings instead — held back
- *  from the hub, never dropped, and edited in the same Nav Builder. */
+ *  Every layer carries a `showsOn` value — "all" for the home hub,
+ *  "admin" for the Settings page, or `ministry:<id>` for a specific
+ *  ministry's left nav. These three surfaces are MUTUALLY exclusive:
+ *  the moment a user enters a ministry via /ministries, the home-hub
+ *  layers go away and only that ministry's layers remain. */
 export function buildHubSections(orgId: number): GallerySection[] {
-  return sectionsFor(orgId, "hub");
+  return sectionsFor(orgId, "all");
 }
 
 /** The section a `?layer=` link names, by id or by its label as a slug
@@ -35,27 +29,20 @@ export function findSectionId(sections: GallerySection[], layer: string | undefi
 }
 
 /** The layers that render on /settings, reached from the top-right menu. Same
- *  config, same Nav Builder — just a different surface. */
+ *  config, same Nav Builder — just a different `showsOn` value. */
 export function buildSettingsSections(orgId: number): GallerySection[] {
-  return sectionsFor(orgId, "settings");
+  return sectionsFor(orgId, "admin");
 }
 
-/** The rail the home hub renders while the user is "inside" a ministry —
- *  just that one NavGroup as the sole section. Returns an empty array when
- *  the group id has gone missing or isn't flagged as a ministry, so the
- *  caller can fall back to the full hub. */
-export function buildMinistryHubSections(orgId: number, groupId: string): GallerySection[] {
-  return sectionsFor(orgId, "hub", groupId);
+/** The rail the hub renders while the user is "inside" a ministry —
+ *  only layers that have been marked to show on that specific ministry.
+ *  Empty when no layer targets it (caller's choice to show a placeholder
+ *  or fall back to the full hub). */
+export function buildMinistryHubSections(orgId: number, ministryId: string): GallerySection[] {
+  return sectionsFor(orgId, `ministry:${ministryId}` as NavShowsOn);
 }
 
-function sectionsFor(
-  orgId: number,
-  surface: NavSurface,
-  /** When set, only the layer with this id is returned, and only if its
-   *  surface matches. Used by the ministry-portal "zoom" to scope the rail
-   *  to one layer. Falls back to all layers on the surface otherwise. */
-  onlyGroupId?: string,
-): GallerySection[] {
+function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {
   const { config } = resolveNavConfig(orgId);
 
   // What a builder page is actually about. Without this every card in a layer
@@ -74,8 +61,7 @@ function sectionsFor(
 
   const sections: GallerySection[] = [];
   for (const g of config.groups) {
-    if ((g.surface ?? "hub") !== surface) continue;
-    if (onlyGroupId !== undefined && g.id !== onlyGroupId) continue;
+    if ((g.showsOn ?? "all") !== target) continue;
     const links: GalleryLink[] = [];
     const seen = new Set<string>();
     const add = (l: GalleryLink) => {

@@ -17,9 +17,9 @@ export default async function MinistriesPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Ministries</h1>
           <p className="text-muted text-sm mt-1.5 max-w-3xl leading-relaxed">
-            Pick a ministry to zoom into its pages. The left nav shows
-            only that ministry&apos;s layer until you hit Leave in the
-            top bar. Flag any nav layer as a ministry on{" "}
+            Open a ministry to swap the left nav for the tabs and pages
+            you&apos;ve assigned to it. Create and edit ministries, and
+            decide which layers belong to each, on{" "}
             <Link href="/settings/navigation" className="text-accent hover:underline">
               /settings/navigation
             </Link>
@@ -51,27 +51,26 @@ export default async function MinistriesPage() {
         {ministries.length === 0 ? (
           <Card className="p-8 text-center">
             <p className="text-sm text-muted">
-              No layers are flagged as ministries yet. Open{" "}
+              No ministries yet. Open{" "}
               <Link
                 href="/settings/navigation"
                 className="text-accent hover:underline"
               >
                 /settings/navigation
-              </Link>
-              , edit a layer, and turn on &ldquo;Show on the Ministries
-              portal&rdquo;.
+              </Link>{" "}
+              and create one in the Ministries panel at the top.
             </p>
           </Card>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ministries.map((g) => (
+            {ministries.map((m) => (
               <MinistryCard
-                key={g.id}
-                id={g.id}
-                label={g.label}
-                blurb={g.blurb}
-                isCurrent={current?.id === g.id}
-                pageTitles={pagesInLayer(g.items)}
+                key={m.id}
+                id={m.id}
+                label={m.label}
+                blurb={m.blurb}
+                landingLabel={landingLabel(m.landing)}
+                isCurrent={current?.id === m.id}
               />
             ))}
           </div>
@@ -81,36 +80,31 @@ export default async function MinistriesPage() {
   );
 }
 
-function pagesInLayer(
-  items: Array<
+function landingLabel(
+  landing:
     | { kind: "page"; pageKey: string }
     | { kind: "builder"; slug: string; label: string }
-  >,
-): string[] {
-  const out: string[] = [];
-  for (const it of items) {
-    if (it.kind === "page") {
-      const def = PAGE_REGISTRY[it.pageKey];
-      if (def) out.push(def.defaultLabel);
-    } else {
-      out.push(it.label);
-    }
+    | undefined,
+): string | null {
+  if (!landing) return null;
+  if (landing.kind === "page") {
+    return PAGE_REGISTRY[landing.pageKey]?.defaultLabel ?? landing.pageKey;
   }
-  return out;
+  return landing.label;
 }
 
 function MinistryCard({
   id,
   label,
   blurb,
+  landingLabel,
   isCurrent,
-  pageTitles,
 }: {
   id: string;
   label: string;
   blurb?: string;
+  landingLabel: string | null;
   isCurrent: boolean;
-  pageTitles: string[];
 }) {
   return (
     <Card className={`p-4 ${isCurrent ? "border-accent" : ""}`}>
@@ -118,25 +112,18 @@ function MinistryCard({
       {blurb ? (
         <p className="text-xs text-muted mt-1 leading-relaxed">{blurb}</p>
       ) : null}
-      {pageTitles.length > 0 ? (
-        <p className="text-[11px] text-subtle mt-2 leading-relaxed">
-          {pageTitles.slice(0, 6).join(" · ")}
-          {pageTitles.length > 6
-            ? ` · +${pageTitles.length - 6} more`
-            : ""}
+      {landingLabel ? (
+        <p className="text-[11px] text-subtle mt-2">
+          Opens on <span className="text-fg">{landingLabel}</span>
         </p>
-      ) : (
-        <p className="text-[11px] text-subtle mt-2 italic">
-          No pages in this layer yet.
-        </p>
-      )}
+      ) : null}
       <form action={enterMinistryAction} className="mt-3">
         <input type="hidden" name="id" value={id} />
         <button
           type="submit"
           className="text-xs px-3 py-1.5 rounded bg-accent text-[var(--accent-fg)] font-medium"
         >
-          {isCurrent ? "Stay in " + label : "Zoom in"}
+          {isCurrent ? "Open" : "Open"}
         </button>
       </form>
     </Card>

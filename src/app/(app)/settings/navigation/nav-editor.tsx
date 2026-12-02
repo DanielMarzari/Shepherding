@@ -5,9 +5,11 @@ import {
   DEFAULT_NAV_CONFIG,
   NAV_CONFIG_VERSION,
   PAGE_REGISTRY,
+  type Ministry,
   type NavConfig,
   type NavGroup,
   type NavItemRef,
+  type NavShowsOn,
 } from "@/lib/nav-registry";
 import { NavIcon, NAV_ICONS } from "@/components/NavIcon";
 import { saveNavConfigAction, createNavPageAction } from "./actions";
@@ -39,6 +41,9 @@ export function NavEditor({
   isAdmin: boolean;
 }) {
   const [groups, setGroups] = useState<NavGroup[]>(() => clone(initial.groups));
+  const [ministries, setMinistries] = useState<Ministry[]>(() =>
+    clone(initial.ministries ?? []),
+  );
   const [sel, setSel] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [pending, start] = useTransition();
@@ -86,12 +91,30 @@ export function NavEditor({
     setDirty(true);
     setMsg(null);
   };
+  const mutateMinistries = (fn: (ms: Ministry[]) => void) => {
+    const next = clone(ministries);
+    fn(next);
+    setMinistries(next);
+    setDirty(true);
+    setMsg(null);
+  };
 
   function save() {
     start(async () => {
-      // Stamping the current version is what tells getNavConfig this layout has
-      // seen the latest seeded layers — so a layer deleted here stays deleted.
-      const res = await saveNavConfigAction({ version: NAV_CONFIG_VERSION, groups });
+      // Snap any group that still points at a deleted ministry back to
+      // "all" so the layer doesn't disappear from every view.
+      const liveIds = new Set(ministries.map((m) => m.id));
+      const cleanedGroups = groups.map((g) =>
+        g.showsOn && g.showsOn.startsWith("ministry:") &&
+        !liveIds.has(g.showsOn.slice("ministry:".length))
+          ? { ...g, showsOn: "all" as NavShowsOn }
+          : g,
+      );
+      const res = await saveNavConfigAction({
+        version: NAV_CONFIG_VERSION,
+        ministries,
+        groups: cleanedGroups,
+      });
       setMsg({ ok: res.ok, text: res.message });
       if (res.ok) setDirty(false);
     });
@@ -152,6 +175,12 @@ export function NavEditor({
         <span className="text-xs text-subtle ml-auto hidden md:block">Your home hub — drag layers and pages to arrange.</span>
       </div>
 
+      <MinistriesPanel
+        ministries={ministries}
+        mutate={mutateMinistries}
+        builderPages={builderPages}
+      />
+
       <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-0 rounded-xl border border-border-soft overflow-hidden">
         {/* Rail = layers */}
         <div className="bg-bg-elev-2/40 border-b md:border-b-0 md:border-r border-border-soft p-2.5 space-y-1">
@@ -174,7 +203,10 @@ export function NavEditor({
                 aria-label="Layer name"
                 className="flex-1 min-w-0 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg rounded px-1 py-0.5"
               />
-              {g.surface === "settings" && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
+              {g.showsOn === "admin" && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
+              {g.showsOn?.startsWith("ministry:") && (
+                <span className="text-[10px] text-subtle" title="Shows only inside a specific ministry">⛪</span>
+              )}
               <span className="text-[11px] text-subtle tnum">{g.items.length}</span>
               <button type="button" onClick={(e) => { e.stopPropagation(); mutate((gs) => { gs.splice(gi, 1); }); if (selIndex >= gi) setSel(Math.max(0, selIndex - 1)); }}
                 aria-label="Delete layer" className="opacity-0 group-hover:opacity-100 text-subtle hover:text-warn-soft-fg text-xs cursor-pointer">✕</button>
@@ -219,25 +251,22 @@ export function NavEditor({
               <label className="flex items-center gap-2 text-xs text-subtle mb-2">
                 Shows on
                 <select
-                  value={selected.surface ?? "hub"}
-                  onChange={(e) => mutate((gs) => { gs[selIndex].surface = e.target.value === "settings" ? "settings" : "hub"; })}
+                  value={selected.showsOn ?? "all"}
+                  onChange={(e) =>
+                    mutate((gs) => {
+                      gs[selIndex].showsOn = e.target.value as NavShowsOn;
+                    })
+                  }
                   className="bg-bg-elev-2 border border-border-soft rounded-lg px-2 py-1 text-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <option value="hub">the home hub</option>
-                  <option value="settings">the Settings page</option>
+                  <option value="all">All (home hub)</option>
+                  <option value="admin">Admin (Settings page)</option>
+                  {ministries.map((m) => (
+                    <option key={m.id} value={`ministry:${m.id}`}>
+                      Ministry · {m.label}
+                    </option>
+                  ))}
                 </select>
-              </label>
-              <label className="flex items-center gap-2 text-xs text-subtle mb-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={selected.ministry === true}
-                  onChange={(e) => mutate((gs) => { gs[selIndex].ministry = e.target.checked ? true : undefined; })}
-                  className="cursor-pointer"
-                />
-                Show on the Ministries portal
-                <span className="text-[11px] text-subtle">
-                  — pickable at /ministries; the left nav zooms into this layer when selected
-                </span>
               </label>
               <input
                 value={selected.blurb ?? ""}
@@ -324,6 +353,173 @@ export function NavEditor({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The ministries management panel at the top of the Nav Builder. Each
+ *  ministry has a label, blurb, and an optional landing page (the page
+ *  a visitor lands on when they open the ministry from /ministries). */
+function MinistriesPanel({
+  ministries,
+  mutate,
+  builderPages,
+}: {
+  ministries: Ministry[];
+  mutate: (fn: (ms: Ministry[]) => void) => void;
+  builderPages: BuilderPageRef[];
+}) {
+  const [open, setOpen] = useState(ministries.length > 0);
+  const registryOptions = Object.entries(PAGE_REGISTRY)
+    .map(([k, def]) => ({ key: `page:${k}`, label: def.defaultLabel }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const builderOptions = builderPages
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((p) => ({ key: `builder:${p.slug}`, label: p.title }));
+  return (
+    <div className="rounded-xl border border-border-soft overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-bg-elev-2/40 hover:bg-bg-elev-2 cursor-pointer"
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold">Ministries</span>
+          <span className="text-xs text-subtle">
+            {ministries.length === 0 ? "none yet" : `${ministries.length} defined`}
+          </span>
+        </div>
+        <span className="text-xs text-subtle">{open ? "Hide" : "Show"}</span>
+      </button>
+      {open ? (
+        <div className="p-4 space-y-3">
+          {ministries.length === 0 ? (
+            <p className="text-xs text-muted">
+              A ministry collects a set of pages into its own left-nav view.
+              Visitors pick a ministry at <code>/ministries</code> and the
+              left nav scopes to that ministry&apos;s layers until they leave.
+              Assign layers to a ministry with the &ldquo;Shows on&rdquo;
+              dropdown on each layer below.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {ministries.map((m, i) => (
+                <li
+                  key={m.id}
+                  className="rounded-lg border border-border-soft p-3 space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={m.label}
+                      onChange={(e) =>
+                        mutate((ms) => {
+                          ms[i].label = e.target.value;
+                        })
+                      }
+                      aria-label="Ministry name"
+                      className="flex-1 bg-transparent border-b border-border-soft text-sm font-medium focus:outline-none focus:border-accent px-1 py-0.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        mutate((ms) => {
+                          ms.splice(i, 1);
+                        })
+                      }
+                      aria-label={`Delete ${m.label}`}
+                      className="text-subtle hover:text-warn-soft-fg text-xs"
+                    >
+                      ✕ Delete
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="flex items-center gap-1 text-subtle">
+                      Landing
+                      <select
+                        value={
+                          m.landing?.kind === "page"
+                            ? `page:${m.landing.pageKey}`
+                            : m.landing?.kind === "builder"
+                              ? `builder:${m.landing.slug}`
+                              : ""
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          mutate((ms) => {
+                            if (!v) {
+                              ms[i].landing = undefined;
+                            } else if (v.startsWith("page:")) {
+                              ms[i].landing = {
+                                kind: "page",
+                                pageKey: v.slice("page:".length),
+                              };
+                            } else if (v.startsWith("builder:")) {
+                              const slug = v.slice("builder:".length);
+                              const b = builderPages.find((p) => p.slug === slug);
+                              ms[i].landing = {
+                                kind: "builder",
+                                slug,
+                                label: b?.title ?? slug,
+                              };
+                            }
+                          });
+                        }}
+                        className="bg-bg-elev-2 border border-border-soft rounded px-2 py-1 text-xs"
+                      >
+                        <option value="">— ministry&apos;s hub view —</option>
+                        <optgroup label="Registered pages">
+                          {registryOptions.map((o) => (
+                            <option key={o.key} value={o.key}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {builderOptions.length > 0 ? (
+                          <optgroup label="Builder pages">
+                            {builderOptions.map((o) => (
+                              <option key={o.key} value={o.key}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                      </select>
+                    </label>
+                  </div>
+                  <input
+                    value={m.blurb ?? ""}
+                    onChange={(e) =>
+                      mutate((ms) => {
+                        ms[i].blurb = e.target.value.trim()
+                          ? e.target.value
+                          : undefined;
+                      })
+                    }
+                    placeholder="One-line description for the portal card (optional)"
+                    aria-label="Ministry blurb"
+                    className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5 placeholder:text-subtle"
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              mutate((ms) => {
+                ms.push({
+                  id: `min-${ms.length}-${Math.random().toString(36).slice(2, 7)}`,
+                  label: "New ministry",
+                });
+              })
+            }
+            className="text-sm px-3 py-1.5 rounded-lg border border-dashed border-border-soft text-accent hover:border-accent hover:bg-accent-soft-bg cursor-pointer"
+          >
+            + Add a ministry
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
