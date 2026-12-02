@@ -1,10 +1,11 @@
 import "server-only";
 import { getDb } from "./db";
+import { getMembershipAudit } from "./membership-audit";
 
-/** Staff feedback on the printed membership audit, matched to pco_people
- *  and joined back against the member roster so the admin sees three
- *  columns in one place: what the system thinks about this person, what
- *  staff said on the printed sheet, and the note they wrote by hand.
+/** The /membership-cleanup page: every Member from the audit shown
+ *  beside staff's marks on the printed sheet, so the admin can see where
+ *  the two disagree, where the sheet confirms what the audit already
+ *  flagged, and which names on the sheet never matched a PCO row.
  *
  *  The print-and-mark loop is deliberately paper: /membership-audit on
  *  its own asks staff to read a 300-person screen and remember who they
@@ -12,67 +13,83 @@ import { getDb } from "./db";
  *  This page is the other half — bringing those marks back into the
  *  app. */
 
-export interface FeedbackRow {
-  /** PCO id for the matched person. Null on an unmatched sheet row. */
-  personId: string | null;
-  /** Full name — from pco_people when matched, from the sheet when not. */
-  fullName: string;
-  /** PCO membership type (null for unmatched rows). */
-  membershipType: string | null;
-  /** The person_activity cell — latest timestamp anywhere in the app. */
-  lastActivityAt: string | null;
-  /** Classification (shepherded / known / present / unknown), null for
-   *  unmatched rows and for matched rows with no person_activity. */
-  classification: string | null;
+const MEMBERSHIP_TYPE = "Member";
+
+export interface StaffMark {
   isHere: boolean;
   isGone: boolean;
   note: string | null;
-  /** When the current CSV was uploaded. */
-  uploadedAt: string;
+}
+
+export interface CleanupRow {
+  pcoId: string;
+  fullName: string;
+  firstName: string | null;
+  lastName: string | null;
+  /** From the audit: Deceased, Moved out of area, Inactive in PCO,
+   *  Possible duplicate, No membership date, Name looks wrong, No name
+   *  on record. See membership-audit-shared.ts. */
+  flags: string[];
+  /** How many of the five lanes this person touches right now. */
+  laneCount: number;
+  memberSince: string | null;
+  lastActivityAt: string | null;
+  daysSince: number | null;
+  /** Null when the sheet said nothing about this person. */
+  staff: StaffMark | null;
+}
+
+export interface NonMemberFeedbackRow {
+  pcoId: string;
+  fullName: string;
+  membershipType: string | null;
+  staff: StaffMark;
+}
+
+export interface UnmatchedFeedbackRow {
+  name: string;
+  staff: StaffMark;
 }
 
 export interface CleanupSummary {
-  /** Everything in the feedback table for this org, matched rows first. */
-  rows: FeedbackRow[];
-  /** Totals across the current upload. */
+  membershipType: string;
+  rows: CleanupRow[];
+  /** Feedback on PCO people whose membership_type isn't the audited one.
+   *  Usually empty; shows up when staff marked a Contributor or former
+   *  Member on the printed sheet. */
+  nonMember: NonMemberFeedbackRow[];
+  /** Names on the sheet that didn't resolve to any PCO row. */
+  unmatched: UnmatchedFeedbackRow[];
+  /** Latest upload time — every row in one upload shares it. */
+  latestUploadAt: string | null;
+  /** When the audit's underlying snapshot was last rebuilt. */
+  refreshedAt: string | null;
   totals: {
-    rows: number;
+    members: number;
+    flagged: number;
+    withFeedback: number;
     here: number;
     gone: number;
-    withNote: number;
+    conflicts: number;
     unmatched: number;
+    nonMember: number;
   };
-  /** Latest upload time — the whole table's rows share one, since every
-   *  upload replaces the lot. */
-  latestUploadAt: string | null;
 }
 
 export function getCleanupSummary(orgId: number): CleanupSummary {
+  const audit = getMembershipAudit(orgId, MEMBERSHIP_TYPE);
   const db = getDb();
-  const rows = db
+  const feedbackRows = db
     .prepare(
-      `SELECT
-         f.person_id      AS personId,
-         f.unmatched_name AS unmatchedName,
-         f.is_here        AS isHere,
-         f.is_gone        AS isGone,
-         f.note           AS note,
-         f.uploaded_at    AS uploadedAt,
-         p.first_name     AS firstName,
-         p.last_name      AS lastName,
-         p.membership_type AS membershipType,
-         pa.last_activity_at AS lastActivityAt,
-         pa.classification AS classification
-       FROM membership_audit_feedback f
-       LEFT JOIN pco_people p
-         ON p.org_id = f.org_id AND p.pco_id = f.person_id
-       LEFT JOIN person_activity pa
-         ON pa.org_id = f.org_id AND pa.person_id = f.person_id
-       WHERE f.org_id = ?
-       ORDER BY
-         f.person_id IS NULL,
-         COALESCE(p.last_name, f.unmatched_name) COLLATE NOCASE,
-         COALESCE(p.first_name, '') COLLATE NOCASE`,
+      `SELECT f.person_id AS personId, f.unmatched_name AS unmatchedName,
+              f.is_here AS isHere, f.is_gone AS isGone, f.note AS note,
+              f.uploaded_at AS uploadedAt,
+              p.first_name AS firstName, p.last_name AS lastName,
+              p.membership_type AS membershipType
+         FROM membership_audit_feedback f
+         LEFT JOIN pco_people p
+           ON p.org_id = f.org_id AND p.pco_id = f.person_id
+        WHERE f.org_id = ?`,
     )
     .all(orgId) as Array<{
     personId: string | null;
@@ -84,39 +101,97 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     firstName: string | null;
     lastName: string | null;
     membershipType: string | null;
-    lastActivityAt: string | null;
-    classification: string | null;
   }>;
 
-  const out: FeedbackRow[] = rows.map((r) => {
-    const fullName = r.personId
-      ? [r.firstName, r.lastName].filter(Boolean).join(" ") ||
-        `(unknown #${r.personId})`
-      : (r.unmatchedName ?? "");
-    return {
-      personId: r.personId,
-      fullName,
-      membershipType: r.membershipType,
-      lastActivityAt: r.lastActivityAt,
-      classification: r.classification,
-      isHere: r.isHere === 1,
-      isGone: r.isGone === 1,
-      note: r.note,
-      uploadedAt: r.uploadedAt,
+  // Split feedback into (a) matched to a Member, (b) matched to someone
+  // of a different membership type, (c) unmatched to any PCO row.
+  const byPersonId = new Map<string, StaffMark>();
+  const nonMember: NonMemberFeedbackRow[] = [];
+  const unmatched: UnmatchedFeedbackRow[] = [];
+  let latestUploadAt: string | null = null;
+  const auditIds = new Set(audit.rows.map((r) => r.pcoId));
+  for (const f of feedbackRows) {
+    const mark: StaffMark = {
+      isHere: f.isHere === 1,
+      isGone: f.isGone === 1,
+      note: f.note,
     };
-  });
+    if (!latestUploadAt || f.uploadedAt > latestUploadAt) latestUploadAt = f.uploadedAt;
+    if (f.personId) {
+      if (auditIds.has(f.personId)) {
+        byPersonId.set(f.personId, mark);
+      } else {
+        nonMember.push({
+          pcoId: f.personId,
+          fullName:
+            [f.firstName, f.lastName].filter(Boolean).join(" ") ||
+            `(unknown #${f.personId})`,
+          membershipType: f.membershipType,
+          staff: mark,
+        });
+      }
+    } else if (f.unmatchedName) {
+      unmatched.push({ name: f.unmatchedName, staff: mark });
+    }
+  }
+
+  const rows: CleanupRow[] = audit.rows.map((r) => ({
+    pcoId: r.pcoId,
+    fullName: r.fullName,
+    firstName: r.firstName,
+    lastName: r.lastName,
+    flags: r.flags,
+    laneCount: r.laneCount,
+    memberSince: r.memberSince,
+    lastActivityAt: r.lastActivityAt,
+    daysSince: r.daysSince,
+    staff: byPersonId.get(r.pcoId) ?? null,
+  }));
+  // Surname sort — matches the printed sheet so Dan can skim them side by side.
+  rows.sort((a, b) =>
+    (a.lastName ?? "").localeCompare(b.lastName ?? "") ||
+    (a.firstName ?? "").localeCompare(b.firstName ?? ""),
+  );
+  nonMember.sort((a, b) => a.fullName.localeCompare(b.fullName));
+  unmatched.sort((a, b) => a.name.localeCompare(b.name));
 
   const totals = {
-    rows: out.length,
-    here: out.filter((r) => r.isHere).length,
-    gone: out.filter((r) => r.isGone).length,
-    withNote: out.filter((r) => r.note && r.note.length > 0).length,
-    unmatched: out.filter((r) => r.personId === null).length,
+    members: rows.length,
+    flagged: rows.filter((r) => r.flags.length > 0).length,
+    withFeedback: rows.filter((r) => r.staff !== null).length,
+    here: rows.filter((r) => r.staff?.isHere).length,
+    gone: rows.filter((r) => r.staff?.isGone).length,
+    conflicts: rows.filter(isConflictRow).length,
+    unmatched: unmatched.length,
+    nonMember: nonMember.length,
   };
 
-  const latestUploadAt = out.length > 0 ? out[0].uploadedAt : null;
+  return {
+    membershipType: MEMBERSHIP_TYPE,
+    rows,
+    nonMember,
+    unmatched,
+    latestUploadAt,
+    refreshedAt: audit.refreshedAt,
+    totals,
+  };
+}
 
-  return { rows: out, totals, latestUploadAt };
+/** Staff and audit disagree in a way worth looking at before anybody
+ *  edits PCO. Exported so the UI can use the same rule for its filter. */
+export function isConflictRow(r: CleanupRow): boolean {
+  if (!r.staff) return false;
+  if (r.staff.isHere && r.staff.isGone) return true; // sheet marked both
+  if (
+    r.staff.isHere &&
+    (r.flags.includes("Deceased") ||
+      r.flags.includes("Moved out of area") ||
+      r.flags.includes("Inactive in PCO"))
+  ) {
+    return true;
+  }
+  if (r.staff.isGone && r.laneCount > 0) return true;
+  return false;
 }
 
 // ── CSV upload ───────────────────────────────────────────────────────
@@ -333,14 +408,18 @@ export function replaceFeedbackFromCsv(
     db.prepare("DELETE FROM membership_audit_feedback WHERE org_id = ?").run(
       orgId,
     );
+    // DELETE above clears the table for this org, so straight INSERTs
+    // work. OR IGNORE handles two sheet rows that resolve to the same
+    // person (same name twice on the printout) or the same unmatched
+    // string — keep the first, drop the rest rather than refusing the
+    // whole upload. ON CONFLICT ... DO UPDATE won't compile here anyway:
+    // the unique indexes are partial (WHERE person_id IS NOT NULL /
+    // WHERE unmatched_name IS NOT NULL), and SQLite's upsert needs the
+    // partial-index WHERE to be repeated.
     const insertMatched = db.prepare(
-      `INSERT INTO membership_audit_feedback
+      `INSERT OR IGNORE INTO membership_audit_feedback
          (org_id, person_id, is_here, is_gone, note)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(org_id, person_id) DO UPDATE SET
-         is_here = excluded.is_here,
-         is_gone = excluded.is_gone,
-         note    = excluded.note`,
+       VALUES (?, ?, ?, ?, ?)`,
     );
     for (const m of matched) {
       insertMatched.run(
@@ -352,13 +431,9 @@ export function replaceFeedbackFromCsv(
       );
     }
     const insertUnmatched = db.prepare(
-      `INSERT INTO membership_audit_feedback
+      `INSERT OR IGNORE INTO membership_audit_feedback
          (org_id, unmatched_name, is_here, is_gone, note)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(org_id, unmatched_name) DO UPDATE SET
-         is_here = excluded.is_here,
-         is_gone = excluded.is_gone,
-         note    = excluded.note`,
+       VALUES (?, ?, ?, ?, ?)`,
     );
     for (const u of unmatched) {
       insertUnmatched.run(

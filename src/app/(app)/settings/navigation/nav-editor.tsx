@@ -53,19 +53,22 @@ export function NavEditor({
   const selIndex = Math.min(sel, groups.length - 1);
   const selected = groups[selIndex];
 
-  const assignedPages = new Set<string>();
-  const assignedSlugs = new Set<string>();
-  for (const g of groups) for (const it of g.items) {
-    if (it.kind === "page") assignedPages.add(it.pageKey);
-    else assignedSlugs.add(it.slug);
+  // What's on THIS layer — those are the only pages the picker hides.
+  // A page already placed on another layer still shows up here, because
+  // a page can legitimately live in several layers at once (a popular
+  // report cross-referenced from two hubs, for example). Hiding it
+  // globally made every placed page unavailable everywhere else.
+  const onSelectedPages = new Set<string>();
+  const onSelectedSlugs = new Set<string>();
+  for (const it of selected?.items ?? []) {
+    if (it.kind === "page") onSelectedPages.add(it.pageKey);
+    else onSelectedSlugs.add(it.slug);
   }
-  const unassignedRegistry = Object.keys(PAGE_REGISTRY).filter((k) => !assignedPages.has(k));
+  const unassignedRegistry = Object.keys(PAGE_REGISTRY).filter((k) => !onSelectedPages.has(k));
   // Builder slugs and registry page keys are SEPARATE namespaces, so a builder
   // page must not be judged by whether its slug happens to collide with a page
-  // key. It did, and that quietly withheld eleven real pages from this picker
-  // (giving, people, groups, teams, home, staff, checkins, demographics,
-  // shepherds, shepherd-team, audit-duplicates) — every page has to be placeable.
-  const availableBuilder = builderPages.filter((p) => !assignedSlugs.has(p.slug));
+  // key.
+  const availableBuilder = builderPages.filter((p) => !onSelectedSlugs.has(p.slug));
 
   const mutate = (fn: (gs: NavGroup[]) => void) => {
     const next = clone(groups);
