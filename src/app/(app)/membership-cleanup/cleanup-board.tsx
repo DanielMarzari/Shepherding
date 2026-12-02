@@ -19,6 +19,9 @@ import type {
   UnmatchedFeedbackRow,
 } from "@/lib/membership-cleanup";
 
+// "unknown" here is the internal id — the column label shown in the UI
+// is "NA" (neither Here nor Gone ticked on the sheet). Kept as a
+// stable internal name so filter/sort state stays legible in code.
 type Filter = "all" | "here" | "gone" | "unknown" | "mark" | "emeritus" | "conflicts";
 type SortCol = "name" | "here" | "gone" | "unknown" | "mark" | "emeritus";
 type SortDir = "asc" | "desc";
@@ -195,7 +198,7 @@ export function CleanupBoard({
         <StatCard label="Members" value={summary.totals.members} />
         <StatCard label="Here" value={summary.totals.here} tone="good" />
         <StatCard label="Gone" value={summary.totals.gone} tone="warn" />
-        <StatCard label="Unknown" value={summary.totals.unknown} tone="muted" />
+        <StatCard label="NA" value={summary.totals.unknown} tone="muted" />
         <StatCard label="With staff mark" value={summary.totals.withMark} />
         <StatCard label="Emeritus" value={summary.totals.emeritus} tone="accent" />
       </div>
@@ -211,7 +214,7 @@ export function CleanupBoard({
           Gone <span className="text-subtle">· {summary.totals.gone}</span>
         </FilterChip>
         <FilterChip current={filter} value="unknown" set={setFilter}>
-          Unknown <span className="text-subtle">· {summary.totals.unknown}</span>
+          NA <span className="text-subtle">· {summary.totals.unknown}</span>
         </FilterChip>
         <FilterChip current={filter} value="mark" set={setFilter}>
           Has mark{" "}
@@ -278,7 +281,7 @@ export function CleanupBoard({
               <SortHeader align="left" col="name" sort={sort} onClick={toggleSort}>Name</SortHeader>
               <SortHeader align="center" col="here" sort={sort} onClick={toggleSort}>Here</SortHeader>
               <SortHeader align="center" col="gone" sort={sort} onClick={toggleSort}>Gone</SortHeader>
-              <SortHeader align="center" col="unknown" sort={sort} onClick={toggleSort}>Unknown</SortHeader>
+              <SortHeader align="center" col="unknown" sort={sort} onClick={toggleSort}>NA</SortHeader>
               <SortHeader align="left" col="mark" sort={sort} onClick={toggleSort}>Staff mark</SortHeader>
               <SortHeader align="center" col="emeritus" sort={sort} onClick={toggleSort}>Emeritus</SortHeader>
             </tr>
