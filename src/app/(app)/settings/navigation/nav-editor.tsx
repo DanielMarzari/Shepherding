@@ -58,6 +58,33 @@ export function NavEditor({
   const selIndex = Math.min(sel, groups.length - 1);
   const selected = groups[selIndex];
 
+  // When the selected layer is scoped to a specific ministry, each page
+  // card gets a home-icon toggle that picks the ministry's landing page.
+  // Null on home-hub / admin layers (no landing concept there).
+  const selectedMinistryId: string | null =
+    selected?.showsOn && selected.showsOn.startsWith("ministry:")
+      ? selected.showsOn.slice("ministry:".length)
+      : null;
+  const selectedMinistry = selectedMinistryId
+    ? ministries.find((m) => m.id === selectedMinistryId) ?? null
+    : null;
+  function isLandingItem(it: NavItemRef): boolean {
+    const l = selectedMinistry?.landing;
+    if (!l) return false;
+    if (l.kind !== it.kind) return false;
+    if (l.kind === "page" && it.kind === "page") return l.pageKey === it.pageKey;
+    if (l.kind === "builder" && it.kind === "builder") return l.slug === it.slug;
+    return false;
+  }
+  function toggleLanding(it: NavItemRef) {
+    if (!selectedMinistryId) return;
+    mutateMinistries((ms) => {
+      const i = ms.findIndex((m) => m.id === selectedMinistryId);
+      if (i < 0) return;
+      ms[i].landing = isLandingItem(it) ? undefined : it;
+    });
+  }
+
   // What's on THIS layer — those are the only pages the picker hides.
   // A page already placed on another layer still shows up here, because
   // a page can legitimately live in several layers at once (a popular
@@ -178,7 +205,6 @@ export function NavEditor({
       <MinistriesPanel
         ministries={ministries}
         mutate={mutateMinistries}
-        builderPages={builderPages}
       />
 
       <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-0 rounded-xl border border-border-soft overflow-hidden">
@@ -259,11 +285,11 @@ export function NavEditor({
                   }
                   className="bg-bg-elev-2 border border-border-soft rounded-lg px-2 py-1 text-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <option value="all">All (home hub)</option>
-                  <option value="admin">Admin (Settings page)</option>
+                  <option value="all">All</option>
+                  <option value="admin">Admin</option>
                   {ministries.map((m) => (
                     <option key={m.id} value={`ministry:${m.id}`}>
-                      Ministry · {m.label}
+                      {m.label}
                     </option>
                   ))}
                 </select>
@@ -297,6 +323,25 @@ export function NavEditor({
                     >
                       <button type="button" onClick={() => mutate((gs) => { gs[selIndex].items.splice(ii, 1); })}
                         aria-label={`Remove ${itemLabel(it)}`} className="absolute top-3 right-3 text-subtle hover:text-warn-soft-fg text-sm cursor-pointer">✕</button>
+                      {selectedMinistry ? (
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); toggleLanding(it); }}
+                          aria-label={
+                            isLandingItem(it)
+                              ? `${itemLabel(it)} is the ${selectedMinistry.label} landing page`
+                              : `Make ${itemLabel(it)} the ${selectedMinistry.label} landing page`
+                          }
+                          title={
+                            isLandingItem(it)
+                              ? `Landing page for ${selectedMinistry.label} — click to clear`
+                              : `Make this the landing page for ${selectedMinistry.label}`
+                          }
+                          className={`absolute top-3 right-8 cursor-pointer transition-colors ${isLandingItem(it) ? "text-accent" : "text-subtle hover:text-fg"}`}
+                        >
+                          <HomeIcon filled={isLandingItem(it)} />
+                        </button>
+                      ) : null}
                       <div className="flex items-center gap-2 pr-6">
                         <span aria-hidden className="text-subtle text-xs">⠿</span>
                         <span className="font-semibold text-sm truncate">{itemLabel(it)}</span>
@@ -357,26 +402,36 @@ export function NavEditor({
   );
 }
 
-/** The ministries management panel at the top of the Nav Builder. Each
- *  ministry has a label, blurb, and an optional landing page (the page
- *  a visitor lands on when they open the ministry from /ministries). */
+function HomeIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
+    </svg>
+  );
+}
+
+/** Ministries management at the top of the Nav Builder. Each ministry
+ *  is just a name; assign layers to it via each layer's Shows-on
+ *  dropdown, and mark the landing page by clicking the home icon on a
+ *  page card inside one of this ministry's layers. */
 function MinistriesPanel({
   ministries,
   mutate,
-  builderPages,
 }: {
   ministries: Ministry[];
   mutate: (fn: (ms: Ministry[]) => void) => void;
-  builderPages: BuilderPageRef[];
 }) {
   const [open, setOpen] = useState(ministries.length > 0);
-  const registryOptions = Object.entries(PAGE_REGISTRY)
-    .map(([k, def]) => ({ key: `page:${k}`, label: def.defaultLabel }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-  const builderOptions = builderPages
-    .slice()
-    .sort((a, b) => a.title.localeCompare(b.title))
-    .map((p) => ({ key: `builder:${p.slug}`, label: p.title }));
   return (
     <div className="rounded-xl border border-border-soft overflow-hidden">
       <button
@@ -396,110 +451,41 @@ function MinistriesPanel({
         <div className="p-4 space-y-3">
           {ministries.length === 0 ? (
             <p className="text-xs text-muted">
-              A ministry collects a set of pages into its own left-nav view.
-              Visitors pick a ministry at <code>/ministries</code> and the
-              left nav scopes to that ministry&apos;s layers until they leave.
-              Assign layers to a ministry with the &ldquo;Shows on&rdquo;
-              dropdown on each layer below.
+              A ministry is a named view the left nav swaps into when a
+              visitor opens it on <code>/ministries</code>. Create one here,
+              then assign layers to it with each layer&apos;s Shows-on
+              dropdown, and click the home icon on a page card to mark that
+              page as the ministry&apos;s landing.
             </p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="space-y-1.5">
               {ministries.map((m, i) => (
                 <li
                   key={m.id}
-                  className="rounded-lg border border-border-soft p-3 space-y-2"
+                  className="flex items-center gap-2 rounded-lg border border-border-soft px-3 py-1.5"
                 >
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={m.label}
-                      onChange={(e) =>
-                        mutate((ms) => {
-                          ms[i].label = e.target.value;
-                        })
-                      }
-                      aria-label="Ministry name"
-                      className="flex-1 bg-transparent border-b border-border-soft text-sm font-medium focus:outline-none focus:border-accent px-1 py-0.5"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        mutate((ms) => {
-                          ms.splice(i, 1);
-                        })
-                      }
-                      aria-label={`Delete ${m.label}`}
-                      className="text-subtle hover:text-warn-soft-fg text-xs"
-                    >
-                      ✕ Delete
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <label className="flex items-center gap-1 text-subtle">
-                      Landing
-                      <select
-                        value={
-                          m.landing?.kind === "page"
-                            ? `page:${m.landing.pageKey}`
-                            : m.landing?.kind === "builder"
-                              ? `builder:${m.landing.slug}`
-                              : ""
-                        }
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          mutate((ms) => {
-                            if (!v) {
-                              ms[i].landing = undefined;
-                            } else if (v.startsWith("page:")) {
-                              ms[i].landing = {
-                                kind: "page",
-                                pageKey: v.slice("page:".length),
-                              };
-                            } else if (v.startsWith("builder:")) {
-                              const slug = v.slice("builder:".length);
-                              const b = builderPages.find((p) => p.slug === slug);
-                              ms[i].landing = {
-                                kind: "builder",
-                                slug,
-                                label: b?.title ?? slug,
-                              };
-                            }
-                          });
-                        }}
-                        className="bg-bg-elev-2 border border-border-soft rounded px-2 py-1 text-xs"
-                      >
-                        <option value="">— ministry&apos;s hub view —</option>
-                        <optgroup label="Registered pages">
-                          {registryOptions.map((o) => (
-                            <option key={o.key} value={o.key}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                        {builderOptions.length > 0 ? (
-                          <optgroup label="Builder pages">
-                            {builderOptions.map((o) => (
-                              <option key={o.key} value={o.key}>
-                                {o.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ) : null}
-                      </select>
-                    </label>
-                  </div>
                   <input
-                    value={m.blurb ?? ""}
+                    value={m.label}
                     onChange={(e) =>
                       mutate((ms) => {
-                        ms[i].blurb = e.target.value.trim()
-                          ? e.target.value
-                          : undefined;
+                        ms[i].label = e.target.value;
                       })
                     }
-                    placeholder="One-line description for the portal card (optional)"
-                    aria-label="Ministry blurb"
-                    className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5 placeholder:text-subtle"
+                    aria-label="Ministry name"
+                    className="flex-1 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5"
                   />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mutate((ms) => {
+                        ms.splice(i, 1);
+                      })
+                    }
+                    aria-label={`Delete ${m.label}`}
+                    className="text-subtle hover:text-warn-soft-fg text-xs"
+                  >
+                    ✕
+                  </button>
                 </li>
               ))}
             </ul>
