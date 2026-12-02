@@ -8,7 +8,6 @@ import { GalleryHub } from "./GalleryHub";
 import { buildHubSections, buildPortalHubSections } from "@/lib/hub-sections";
 import { getPinnedKeys } from "@/lib/nav-config-db";
 import { resolveCurrentPortal } from "@/lib/portal-context";
-import { leavePortalAction } from "@/app/(app)/portals/actions";
 
 // There is no left sidebar anymore — navigation lives on the home hub (the
 // See-More-style gallery) reached via the logo, and the account menu floats
@@ -97,31 +96,18 @@ export async function AppShell({
   );
 }
 
-/** The "you are inside a portal" pill in the top bar.
- *
- *    - The label is a link to /portals so the user can switch without
- *      leaving the current context first.
- *    - The Leave button clears the cookie and returns to the home hub. */
+/** The "you are inside a portal" pill in the top bar. The whole pill
+ *  is a link to /portals, where the user can switch to a different
+ *  portal — no Leave button here, by design (Dan 2026-12-02). */
 function PortalBadge({ name }: { name: string }) {
   return (
-    <div className="hidden sm:flex items-center gap-1.5 text-xs">
-      <Link
-        href="/portals"
-        className="px-2 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium hover:brightness-110"
-        title="Switch to a different portal"
-      >
-        {name}
-      </Link>
-      <form action={leavePortalAction}>
-        <button
-          type="submit"
-          className="px-2 py-1 rounded-full border border-border-soft hover:border-accent hover:text-accent"
-          title="Return to the full app view"
-        >
-          Leave
-        </button>
-      </form>
-    </div>
+    <Link
+      href="/portals"
+      className="hidden sm:inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium text-xs hover:brightness-110"
+      title="Go to the portal picker"
+    >
+      {name}
+    </Link>
   );
 }
 
