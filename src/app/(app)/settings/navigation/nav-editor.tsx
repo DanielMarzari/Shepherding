@@ -227,6 +227,18 @@ export function NavEditor({
                   <option value="settings">the Settings page</option>
                 </select>
               </label>
+              <label className="flex items-center gap-2 text-xs text-subtle mb-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={selected.ministry === true}
+                  onChange={(e) => mutate((gs) => { gs[selIndex].ministry = e.target.checked ? true : undefined; })}
+                  className="cursor-pointer"
+                />
+                Show on the Ministries portal
+                <span className="text-[11px] text-subtle">
+                  — pickable at /ministries; the left nav zooms into this layer when selected
+                </span>
+              </label>
               <input
                 value={selected.blurb ?? ""}
                 onChange={(e) => mutate((gs) => { gs[selIndex].blurb = e.target.value.trim() ? e.target.value : undefined; })}

@@ -5,8 +5,10 @@ import { getSession } from "@/lib/auth";
 import { SearchBar } from "./SearchBar";
 import { UserMenu } from "./UserMenu";
 import { GalleryHub } from "./GalleryHub";
-import { buildHubSections } from "@/lib/hub-sections";
+import { buildHubSections, buildMinistryHubSections } from "@/lib/hub-sections";
 import { getPinnedKeys } from "@/lib/nav-config-db";
+import { resolveCurrentMinistry } from "@/lib/ministry-context";
+import { leaveMinistryAction } from "@/app/(app)/ministries/actions";
 
 // There is no left sidebar anymore — navigation lives on the home hub (the
 // See-More-style gallery) reached via the logo, and the account menu floats
@@ -50,12 +52,21 @@ export async function AppShell({
 }) {
   const session = await getSession();
   const name = session?.user.name ?? "";
+  const ministry = session?.orgId != null
+    ? await resolveCurrentMinistry(session.orgId)
+    : null;
   const useHub = rail && session?.orgId != null;
+  const sections = useHub
+    ? ministry
+      ? buildMinistryHubSections(session!.orgId!, ministry.id)
+      : buildHubSections(session!.orgId!)
+    : [];
   return (
     <div className="min-h-screen bg-bg text-fg" data-active={active}>
       <header className={TOPBAR}>
         <Brand breadcrumb={breadcrumb} />
         <div className="flex items-center gap-3 shrink-0">
+          {ministry ? <MinistryBadge name={ministry.label} /> : null}
           <SearchBar />
           {session ? (
             <UserMenu name={name} email={session.user.email} initials={initials(name)} />
@@ -72,7 +83,7 @@ export async function AppShell({
           // it's selected by default because it's the first entry.
           <div className="px-5 md:px-7 py-7">
             <GalleryHub
-              sections={buildHubSections(session!.orgId!)}
+              sections={sections}
               pinned={getPinnedKeys(session!.orgId!, session!.user.id)}
               homeLabel={active}
               homeContent={children}
@@ -82,6 +93,27 @@ export async function AppShell({
           children
         )}
       </main>
+    </div>
+  );
+}
+
+/** The "you are inside a ministry" pill in the top bar: the ministry's
+ *  name, and a one-click form that posts to leaveMinistryAction. */
+function MinistryBadge({ name }: { name: string }) {
+  return (
+    <div className="hidden sm:flex items-center gap-1.5 text-xs">
+      <span className="px-2 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium">
+        {name}
+      </span>
+      <form action={leaveMinistryAction}>
+        <button
+          type="submit"
+          className="px-2 py-1 rounded-full border border-border-soft hover:border-accent hover:text-accent"
+          title="Return to the full app view"
+        >
+          Leave
+        </button>
+      </form>
     </div>
   );
 }

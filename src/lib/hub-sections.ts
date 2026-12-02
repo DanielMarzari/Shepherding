@@ -40,7 +40,22 @@ export function buildSettingsSections(orgId: number): GallerySection[] {
   return sectionsFor(orgId, "settings");
 }
 
-function sectionsFor(orgId: number, surface: NavSurface): GallerySection[] {
+/** The rail the home hub renders while the user is "inside" a ministry —
+ *  just that one NavGroup as the sole section. Returns an empty array when
+ *  the group id has gone missing or isn't flagged as a ministry, so the
+ *  caller can fall back to the full hub. */
+export function buildMinistryHubSections(orgId: number, groupId: string): GallerySection[] {
+  return sectionsFor(orgId, "hub", groupId);
+}
+
+function sectionsFor(
+  orgId: number,
+  surface: NavSurface,
+  /** When set, only the layer with this id is returned, and only if its
+   *  surface matches. Used by the ministry-portal "zoom" to scope the rail
+   *  to one layer. Falls back to all layers on the surface otherwise. */
+  onlyGroupId?: string,
+): GallerySection[] {
   const { config } = resolveNavConfig(orgId);
 
   // What a builder page is actually about. Without this every card in a layer
@@ -60,6 +75,7 @@ function sectionsFor(orgId: number, surface: NavSurface): GallerySection[] {
   const sections: GallerySection[] = [];
   for (const g of config.groups) {
     if ((g.surface ?? "hub") !== surface) continue;
+    if (onlyGroupId !== undefined && g.id !== onlyGroupId) continue;
     const links: GalleryLink[] = [];
     const seen = new Set<string>();
     const add = (l: GalleryLink) => {

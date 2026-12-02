@@ -56,6 +56,7 @@ export const PAGE_REGISTRY: Record<string, PageDef> = {
   performance: { href: "/settings/performance", defaultLabel: "Performance", activeAliases: ["Performance"], description: "Why pages are slow, what's expensive, and the optimizations you can approve." },
   navigation: { href: "/settings/navigation", defaultLabel: "Navigation", activeAliases: ["Navigation"], description: "Arrange the home hub — name your layers and choose which pages live in each." },
   users: { href: "/settings/users", defaultLabel: "Users", activeAliases: ["Users"], description: "Who can sign in. Sync the Shepherd team from PCO, promote and demote admins, and archive accounts for people who leave." },
+  ministries: { href: "/ministries", defaultLabel: "Ministries", activeAliases: ["Ministries"], description: "Zoom the whole app into one ministry: pick a layer flagged as a ministry and the left nav scopes to its pages until you leave." },
 
   // Audit & data hygiene
   "audit-membership": { href: "/membership-audit", defaultLabel: "Membership audit", activeAliases: ["Membership audit"], description: "Flags member rows that look wrong — deceased, moved out of area, status=inactive, junk names, and duplicates where BOTH records are the same membership type (the ones that inflate the count) — with a CSV export of PCO profile links so you can fix them upstream." },
@@ -136,6 +137,13 @@ export interface NavGroup {
    *  Defaults to "hub". Both are edited in the same Nav Builder — a layer that
    *  renders somewhere the builder cannot see is the whole bug this closes. */
   surface?: NavSurface;
+  /** This layer is a MINISTRY. The /ministries portal lists every layer
+   *  flagged this way; clicking one zooms the app's hub rail to show only
+   *  that layer's pages until the user hits Leave in the top bar.
+   *  Independent of `surface`: a layer is still a normal hub (or settings)
+   *  layer on top of being a ministry, so a page edit in the Nav Builder
+   *  stays one edit for both surfaces. */
+  ministry?: boolean;
   items: NavItemRef[];
 }
 export interface NavConfig {
@@ -264,7 +272,8 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
         : id === "settings-integration"
           ? "settings"
           : undefined;
-    groups.push({ id, label, mode, collapsible: gg.collapsible === true, icon, blurb, surface, items });
+    const ministry = gg.ministry === true;
+    groups.push({ id, label, mode, collapsible: gg.collapsible === true, icon, blurb, surface, ministry, items });
   }
   // An admin who deletes every layer to rebuild from scratch means it. Only
   // treat the row as corrupt when it HAD groups and every one was garbage —
