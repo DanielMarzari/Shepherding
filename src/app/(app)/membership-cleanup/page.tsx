@@ -19,11 +19,12 @@ export default async function MembershipCleanupPage() {
             Membership cleanup
           </h1>
           <p className="text-muted text-sm mt-1.5 max-w-3xl leading-relaxed">
-            The membership audit beside what staff said on the printed
-            sheet. Every &ldquo;{summary.membershipType}&rdquo; is here with
-            its audit flags and engagement; upload the OCR&apos;d CSV to
-            drop Here, Gone and the handwritten note into the last three
-            columns, then filter for conflicts and names to look at.
+            The inactive membership audit beside what staff said on the
+            printed sheet. Only Members with no activity in the past
+            year are here — anyone who has been seen since is off the
+            list. Upload the OCR&apos;d CSV to drop Here, Gone and the
+            handwritten note into the last three columns, then filter
+            for conflicts and names to look at.
           </p>
         </div>
 

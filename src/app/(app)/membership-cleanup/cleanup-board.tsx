@@ -11,6 +11,7 @@ import {
   type UploadResponse,
 } from "./actions";
 import type {
+  ActiveFeedbackRow,
   CleanupRow,
   CleanupSummary,
   EmailScope,
@@ -299,6 +300,9 @@ export function CleanupBoard({
         </table>
       </Card>
 
+      {summary.activeMember.length > 0 ? (
+        <ActiveMemberSection rows={summary.activeMember} />
+      ) : null}
       {summary.nonMember.length > 0 ? (
         <NonMemberSection rows={summary.nonMember} />
       ) : null}
@@ -400,6 +404,52 @@ function Tick({ tone }: { tone: "good" | "warn" | "muted" | "accent" }) {
     <span className={`inline-block font-semibold ${color}`} aria-label="yes">
       ✓
     </span>
+  );
+}
+
+function ActiveMemberSection({ rows }: { rows: ActiveFeedbackRow[] }) {
+  return (
+    <Card className="p-5">
+      <h2 className="text-sm font-semibold">
+        Marked on the sheet, now active again
+      </h2>
+      <p className="text-xs text-muted mt-0.5 max-w-2xl">
+        Members who were on the printed inactive audit but have had
+        activity in the past year since then, so they&apos;re off the
+        audit now. Staff&apos;s mark is still shown here so the input
+        doesn&apos;t go missing — but they don&apos;t need to be
+        chased.
+      </p>
+      <ul className="mt-3 divide-y divide-border-softer text-sm">
+        {rows.map((r) => (
+          <li key={r.pcoId} className="py-2 flex items-center gap-3 flex-wrap">
+            <a
+              href={`/people/${r.pcoId}`}
+              className="text-fg hover:underline flex-1 min-w-0"
+            >
+              {r.fullName}
+            </a>
+            {r.lastActivityAt ? (
+              <span className="text-xs text-muted">
+                last seen {new Date(r.lastActivityAt).toLocaleDateString()}
+              </span>
+            ) : null}
+            <span>
+              {r.staff.isHere ? (
+                <Pill tone="good">Here</Pill>
+              ) : r.staff.isGone ? (
+                <Pill tone="warn">Gone</Pill>
+              ) : (
+                <span className="text-subtle text-xs">no mark</span>
+              )}
+            </span>
+            {r.staff.note ? (
+              <span className="text-xs text-muted">{r.staff.note}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

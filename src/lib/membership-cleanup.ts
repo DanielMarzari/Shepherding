@@ -63,6 +63,17 @@ export interface NonMemberFeedbackRow {
   staff: StaffMark;
 }
 
+/** Feedback whose PCO match IS a Member but who has activity in the
+ *  past year, so they no longer belong on the inactive audit. Usually
+ *  means they were quiet when the sheet was printed and have come back
+ *  since. */
+export interface ActiveFeedbackRow {
+  pcoId: string;
+  fullName: string;
+  lastActivityAt: string | null;
+  staff: StaffMark;
+}
+
 export interface UnmatchedFeedbackRow {
   name: string;
   staff: StaffMark;
@@ -70,7 +81,14 @@ export interface UnmatchedFeedbackRow {
 
 export interface CleanupSummary {
   membershipType: string;
+  /** Inactive Members only: rows where person_activity is null or
+   *  last_activity_at is older than a year. Active Members don't belong
+   *  on this page — they're already engaged. */
   rows: CleanupRow[];
+  /** Active Members the sheet nevertheless marked — they've had
+   *  activity in the past year, so they're off the audit now. Surfaced
+   *  here so staff who marked them still see their mark. */
+  activeMember: ActiveFeedbackRow[];
   /** Feedback on PCO people whose membership_type isn't the audited one.
    *  Usually empty; shows up when staff marked a Contributor or former
    *  Member on the printed sheet. */
@@ -81,6 +99,9 @@ export interface CleanupSummary {
   latestUploadAt: string | null;
   /** When the audit's underlying snapshot was last rebuilt. */
   refreshedAt: string | null;
+  /** The cutoff used to decide "inactive" — ISO timestamp one year
+   *  before this request. */
+  inactiveCutoff: string;
   totals: {
     members: number;
     here: number;
@@ -90,6 +111,7 @@ export interface CleanupSummary {
     emeritus: number;
     flagged: number;
     conflicts: number;
+    activeMember: number;
     unmatched: number;
     nonMember: number;
   };
@@ -97,7 +119,15 @@ export interface CleanupSummary {
 
 export function getCleanupSummary(orgId: number): CleanupSummary {
   const db = getDb();
+  const inactiveCutoff = new Date(
+    Date.now() - 365 * 24 * 60 * 60 * 1000,
+  ).toISOString();
 
+  // Inactive Members only: no person_activity row, or last_activity_at
+  // older than a year. Members with recent activity are already engaged
+  // and don't belong on this cleanup page — the printed audit that
+  // this page reconciles against is filtered exactly the same way.
+  //
   // Lean Members-with-flags query. Rebuilt here instead of calling
   // getMembershipAudit because that function fires two correlated
   // subqueries per row for vote data (lastVotedYear, votesCast) this
@@ -128,9 +158,10 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
        LEFT JOIN pco_person_fields dod
          ON dod.org_id = p.org_id AND dod.person_id = p.pco_id
         AND dod.field_name = 'Date of Death'
-       WHERE p.org_id = ? AND p.membership_type = ?`,
+       WHERE p.org_id = ? AND p.membership_type = ?
+         AND (pa.last_activity_at IS NULL OR pa.last_activity_at < ?)`,
     )
-    .all(orgId, MEMBERSHIP_TYPE) as Array<{
+    .all(orgId, MEMBERSHIP_TYPE, inactiveCutoff) as Array<{
     pcoId: string;
     firstName: string | null;
     lastName: string | null;
@@ -152,10 +183,13 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
               f.is_here AS isHere, f.is_gone AS isGone, f.note AS note,
               f.uploaded_at AS uploadedAt,
               p.first_name AS firstName, p.last_name AS lastName,
-              p.membership_type AS membershipType
+              p.membership_type AS membershipType,
+              pa.last_activity_at AS lastActivityAt
          FROM membership_audit_feedback f
          LEFT JOIN pco_people p
            ON p.org_id = f.org_id AND p.pco_id = f.person_id
+         LEFT JOIN person_activity pa
+           ON pa.org_id = f.org_id AND pa.person_id = f.person_id
         WHERE f.org_id = ?`,
     )
     .all(orgId) as Array<{
@@ -168,15 +202,20 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     firstName: string | null;
     lastName: string | null;
     membershipType: string | null;
+    lastActivityAt: string | null;
   }>;
 
-  // Split feedback into (a) matched to a Member, (b) matched to someone
-  // of a different membership type, (c) unmatched to any PCO row.
+  // Split feedback four ways:
+  //   inactive Member  → attach to the main table row
+  //   active  Member   → own section, "marked but off the audit now"
+  //   non-Member       → nonMember section
+  //   no PCO match     → unmatched section
   const byPersonId = new Map<string, StaffMark>();
+  const activeMember: ActiveFeedbackRow[] = [];
   const nonMember: NonMemberFeedbackRow[] = [];
   const unmatched: UnmatchedFeedbackRow[] = [];
   let latestUploadAt: string | null = null;
-  const memberIds = new Set(peopleRows.map((r) => r.pcoId));
+  const inactiveMemberIds = new Set(peopleRows.map((r) => r.pcoId));
   for (const f of feedbackRows) {
     const mark: StaffMark = {
       isHere: f.isHere === 1,
@@ -185,8 +224,17 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     };
     if (!latestUploadAt || f.uploadedAt > latestUploadAt) latestUploadAt = f.uploadedAt;
     if (f.personId) {
-      if (memberIds.has(f.personId)) {
+      if (inactiveMemberIds.has(f.personId)) {
         byPersonId.set(f.personId, mark);
+      } else if (f.membershipType === MEMBERSHIP_TYPE) {
+        activeMember.push({
+          pcoId: f.personId,
+          fullName:
+            [f.firstName, f.lastName].filter(Boolean).join(" ") ||
+            `(unknown #${f.personId})`,
+          lastActivityAt: f.lastActivityAt,
+          staff: mark,
+        });
       } else {
         nonMember.push({
           pcoId: f.personId,
@@ -246,6 +294,7 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     (a.lastName ?? "").localeCompare(b.lastName ?? "") ||
     (a.firstName ?? "").localeCompare(b.firstName ?? ""),
   );
+  activeMember.sort((a, b) => a.fullName.localeCompare(b.fullName));
   nonMember.sort((a, b) => a.fullName.localeCompare(b.fullName));
   unmatched.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -258,6 +307,7 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     emeritus: rows.filter((r) => r.isEmeritus).length,
     flagged: rows.filter((r) => r.flags.length > 0).length,
     conflicts: rows.filter(isConflictRow).length,
+    activeMember: activeMember.length,
     unmatched: unmatched.length,
     nonMember: nonMember.length,
   };
@@ -265,10 +315,12 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
   return {
     membershipType: MEMBERSHIP_TYPE,
     rows,
+    activeMember,
     nonMember,
     unmatched,
     latestUploadAt,
     refreshedAt: refreshed?.at ?? null,
+    inactiveCutoff,
     totals,
   };
 }
