@@ -160,8 +160,11 @@ export interface NavGroup {
   blurb?: string;
   /** Deprecated. Read for back-compat; writes go to `showsOn` below. */
   surface?: NavSurface;
-  /** Where this layer renders. See NavShowsOn. Defaults to "all". */
-  showsOn?: NavShowsOn;
+  /** Where this tab renders. See NavShowsOn. A tab may now live on
+   *  several surfaces at once — the home hub plus several portals, for
+   *  example — so this is an array. An empty array hides the tab
+   *  everywhere; a missing field defaults to ["all"]. */
+  showsOn?: NavShowsOn[];
   items: NavItemRef[];
 }
 export interface NavConfig {
@@ -239,7 +242,7 @@ export const DEFAULT_NAV_CONFIG: NavConfig = {
       id: "settings-integration",
       label: "Integrations",
       mode: "drill",
-      showsOn: "admin",
+      showsOn: ["admin"],
       icon: "database",
       blurb: "The systems Shepherdly reads from.",
       items: [P("pco"), P("pushpay"), P("constant-contact"), P("spotify"), P("credentials")],
@@ -248,7 +251,7 @@ export const DEFAULT_NAV_CONFIG: NavConfig = {
       id: "settings-configuration",
       label: "Configuration",
       mode: "drill",
-      showsOn: "admin",
+      showsOn: ["admin"],
       icon: "sliders",
       blurb: "How the app computes, measures, and looks.",
       items: [P("filters"), P("metrics"), P("appearance"), P("performance"), P("navigation"), P("users")],
@@ -326,28 +329,44 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
     const icon = typeof gg.icon === "string" && gg.icon.trim() ? gg.icon.trim().slice(0, 40) : undefined;
     const blurb = typeof gg.blurb === "string" && gg.blurb.trim() ? gg.blurb.trim().slice(0, 200) : undefined;
 
-    // showsOn is the primary field. Accept both the new `portal:<id>`
-    // form and the legacy `ministry:<id>` form; back-fill from the
-    // older `surface` field when showsOn isn't set at all.
-    let showsOn: NavShowsOn;
+    // showsOn is the primary field — now an array. Accept both new and
+    // legacy forms: a single string (old single-value shape), an array
+    // of strings, portal:<id>, or ministry:<id>. Back-fill from the
+    // older `surface` field when nothing's set.
     const rawShowsOn = (gg as { showsOn?: unknown }).showsOn;
-    if (typeof rawShowsOn === "string") {
-      if (rawShowsOn === "all" || rawShowsOn === "admin") {
-        showsOn = rawShowsOn;
+    const rawShowsOnList: unknown[] =
+      typeof rawShowsOn === "string"
+        ? [rawShowsOn]
+        : Array.isArray(rawShowsOn)
+          ? rawShowsOn
+          : [];
+    let showsOn: NavShowsOn[] = [];
+    const seenShowsOn = new Set<string>();
+    for (const r of rawShowsOnList) {
+      if (typeof r !== "string") continue;
+      let value: NavShowsOn | null = null;
+      if (r === "all" || r === "admin") {
+        value = r;
       } else {
-        const pid = rawShowsOn.startsWith("portal:")
-          ? rawShowsOn.slice("portal:".length)
-          : rawShowsOn.startsWith("ministry:")
-            ? rawShowsOn.slice("ministry:".length)
+        const pid = r.startsWith("portal:")
+          ? r.slice("portal:".length)
+          : r.startsWith("ministry:")
+            ? r.slice("ministry:".length)
             : null;
-        showsOn = pid && validPortalIds.has(pid)
-          ? (`portal:${pid}` as NavShowsOn)
-          : "all";
+        if (pid && validPortalIds.has(pid)) value = `portal:${pid}`;
       }
-    } else if (gg.surface === "settings" || id === "settings-integration") {
-      showsOn = "admin";
-    } else {
-      showsOn = surfaceToShowsOn(gg.surface);
+      if (value && !seenShowsOn.has(value)) {
+        seenShowsOn.add(value);
+        showsOn.push(value);
+      }
+    }
+    if (showsOn.length === 0) {
+      if (gg.surface === "settings" || id === "settings-integration") {
+        showsOn = ["admin"];
+      } else if (rawShowsOn === undefined) {
+        showsOn = [surfaceToShowsOn(gg.surface)];
+      }
+      // else: explicit empty showsOn stays empty (admin hid this tab).
     }
 
     groups.push({ id, label, mode, collapsible: gg.collapsible === true, icon, blurb, showsOn, items });

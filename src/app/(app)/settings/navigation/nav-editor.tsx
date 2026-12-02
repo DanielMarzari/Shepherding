@@ -58,13 +58,17 @@ export function NavEditor({
   const selIndex = Math.min(sel, groups.length - 1);
   const selected = groups[selIndex];
 
-  // When the selected layer is scoped to a specific portal, each page
+  // When the selected tab is scoped to a specific portal, each page
   // card gets a home-icon toggle that picks the portal's landing page.
-  // Null on home-hub / admin layers (no landing concept there).
+  // Null on home-hub / admin tabs (no landing concept there) and on
+  // tabs that live in several portals at once (no unambiguous "the"
+  // portal to set the landing for — admin picks it inside that one
+  // portal view).
+  const selectedPortalIds = (selected?.showsOn ?? [])
+    .filter((s) => s.startsWith("portal:"))
+    .map((s) => s.slice("portal:".length));
   const selectedPortalId: string | null =
-    selected?.showsOn && selected.showsOn.startsWith("portal:")
-      ? selected.showsOn.slice("portal:".length)
-      : null;
+    selectedPortalIds.length === 1 ? selectedPortalIds[0] : null;
   const selectedPortal = selectedPortalId
     ? portals.find((p) => p.id === selectedPortalId) ?? null
     : null;
@@ -128,15 +132,17 @@ export function NavEditor({
 
   function save() {
     start(async () => {
-      // Snap any group that still points at a deleted portal back to
-      // "all" so the layer doesn't disappear from every view.
+      // Drop any portal:<id> reference whose portal the admin just
+      // deleted. If that empties the tab's showsOn, snap it back to
+      // ["all"] so the tab doesn't disappear entirely.
       const liveIds = new Set(portals.map((p) => p.id));
-      const cleanedGroups = groups.map((g) =>
-        g.showsOn && g.showsOn.startsWith("portal:") &&
-        !liveIds.has(g.showsOn.slice("portal:".length))
-          ? { ...g, showsOn: "all" as NavShowsOn }
-          : g,
-      );
+      const cleanedGroups = groups.map((g) => {
+        const on = (g.showsOn ?? ["all"]).filter((s) => {
+          if (!s.startsWith("portal:")) return true;
+          return liveIds.has(s.slice("portal:".length));
+        });
+        return { ...g, showsOn: on.length === 0 ? (["all"] as NavShowsOn[]) : (on as NavShowsOn[]) };
+      });
       const res = await saveNavConfigAction({
         version: NAV_CONFIG_VERSION,
         portals,
@@ -147,7 +153,7 @@ export function NavEditor({
     });
   }
   function addLayer() {
-    mutate((gs) => { gs.push({ id: `layer-${gs.length}-${Math.random().toString(36).slice(2, 7)}`, label: "New layer", mode: "top", icon: "layers", items: [] }); });
+    mutate((gs) => { gs.push({ id: `tab-${gs.length}-${Math.random().toString(36).slice(2, 7)}`, label: "New tab", mode: "top", icon: "layers", items: [] }); });
     setSel(groups.length);
   }
   const addItem = (it: NavItemRef) => mutate((gs) => { gs[selIndex].items.push(it); });
@@ -199,7 +205,7 @@ export function NavEditor({
         </button>
         {dirty && !msg && <span className="text-xs text-subtle">Unsaved changes</span>}
         {msg && <span className={`text-xs ${msg.ok ? "text-good-soft-fg" : "text-warn-soft-fg"}`}>{msg.text}</span>}
-        <span className="text-xs text-subtle ml-auto hidden md:block">Your home hub — drag layers and pages to arrange.</span>
+        <span className="text-xs text-subtle ml-auto hidden md:block">Your home hub — drag tabs and pages to arrange.</span>
       </div>
 
       <PortalsPanel
@@ -226,28 +232,28 @@ export function NavEditor({
                 value={g.label}
                 onChange={(e) => mutate((gs) => { gs[gi].label = e.target.value; })}
                 onClick={(e) => e.stopPropagation()}
-                aria-label="Layer name"
+                aria-label="Tab name"
                 className="flex-1 min-w-0 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg rounded px-1 py-0.5"
               />
-              {g.showsOn === "admin" && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
-              {g.showsOn?.startsWith("portal:") && (
-                <span className="text-[10px] text-subtle" title="Shows only inside a specific portal">⛪</span>
+              {g.showsOn?.includes("admin") && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
+              {g.showsOn?.some((s) => s.startsWith("portal:")) && (
+                <span className="text-[10px] text-subtle" title="Shows in a portal">⛪</span>
               )}
               <span className="text-[11px] text-subtle tnum">{g.items.length}</span>
               <button type="button" onClick={(e) => { e.stopPropagation(); mutate((gs) => { gs.splice(gi, 1); }); if (selIndex >= gi) setSel(Math.max(0, selIndex - 1)); }}
-                aria-label="Delete layer" className="opacity-0 group-hover:opacity-100 text-subtle hover:text-warn-soft-fg text-xs cursor-pointer">✕</button>
+                aria-label="Delete tab" className="opacity-0 group-hover:opacity-100 text-subtle hover:text-warn-soft-fg text-xs cursor-pointer">✕</button>
             </div>
           ))}
           <button type="button" onClick={addLayer}
             className="w-full text-left px-2 py-1.5 rounded-lg text-sm text-accent hover:bg-accent-soft-bg cursor-pointer">
-            + Add a layer
+            + Add a tab
           </button>
         </div>
 
         {/* Panel = selected layer's pages */}
         <div className="p-4 md:p-5 min-w-0">
           {!selected ? (
-            <div className="text-sm text-muted">Add a layer to start.</div>
+            <div className="text-sm text-muted">Add a tab to start.</div>
           ) : (
             <>
               <div className="flex items-center gap-2 mb-1">
@@ -258,7 +264,7 @@ export function NavEditor({
                 <input
                   value={selected.label}
                   onChange={(e) => mutate((gs) => { gs[selIndex].label = e.target.value; })}
-                  aria-label="Layer title"
+                  aria-label="Tab title"
                   className="text-lg font-semibold tracking-tight bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 flex-1 min-w-0"
                 />
               </div>
@@ -274,31 +280,23 @@ export function NavEditor({
                 </div>
               )}
 
-              <label className="flex items-center gap-2 text-xs text-subtle mb-2">
-                Shows on
-                <select
-                  value={selected.showsOn ?? "all"}
-                  onChange={(e) =>
+              <div className="mb-3">
+                <div className="text-xs text-subtle mb-1">Shows on</div>
+                <ShowsOnChipFilter
+                  portals={portals}
+                  selected={selected.showsOn ?? ["all"]}
+                  onChange={(next) =>
                     mutate((gs) => {
-                      gs[selIndex].showsOn = e.target.value as NavShowsOn;
+                      gs[selIndex].showsOn = next;
                     })
                   }
-                  className="bg-bg-elev-2 border border-border-soft rounded-lg px-2 py-1 text-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <option value="all">All</option>
-                  <option value="admin">Admin</option>
-                  {portals.map((p) => (
-                    <option key={p.id} value={`portal:${p.id}`}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
               <input
                 value={selected.blurb ?? ""}
                 onChange={(e) => mutate((gs) => { gs[selIndex].blurb = e.target.value.trim() ? e.target.value : undefined; })}
-                placeholder="Describe this layer (optional)"
-                aria-label="Layer description"
+                placeholder="Describe this tab (optional)"
+                aria-label="Tab description"
                 className="w-full text-sm text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 mb-3 placeholder:text-subtle"
               />
 
@@ -360,44 +358,215 @@ export function NavEditor({
               ) : (
                 <div className="rounded-xl border border-border-soft p-3 space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="text-xs font-medium uppercase tracking-wider text-subtle">Add a page to “{selected.label}”</div>
+                    <div className="text-xs font-medium uppercase tracking-wider text-subtle">Add a page to &ldquo;{selected.label}&rdquo;</div>
                     <button type="button" onClick={() => setPicking(false)} className="text-xs text-subtle hover:text-fg cursor-pointer">Done</button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name a new page…"
+                  <AddPageSearch
+                    unassignedRegistry={unassignedRegistry}
+                    availableBuilder={availableBuilder}
+                    onPick={addItem}
+                  />
+                  <div className="flex items-center gap-2 pt-2 border-t border-border-softer">
+                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="…or name a brand-new page"
                       onKeyDown={(e) => { if (e.key === "Enter") createNew(); }}
                       className="flex-1 bg-bg border border-border-soft rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent" />
                     <button type="button" onClick={createNew} disabled={pending || !newName.trim()}
                       className="text-xs px-2.5 py-1.5 rounded-lg border border-accent text-accent hover:bg-accent hover:text-bg disabled:opacity-40 cursor-pointer">Create new</button>
                   </div>
-                  {(unassignedRegistry.length > 0 || availableBuilder.length > 0) ? (
-                    <div>
-                      <div className="text-[11px] text-subtle mb-1.5">or add one you already have</div>
-                      <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto">
-                        {unassignedRegistry.map((k) => (
-                          <button key={k} type="button" onClick={() => addItem({ kind: "page", pageKey: k })}
-                            title={PAGE_REGISTRY[k].description ?? PAGE_REGISTRY[k].defaultLabel}
-                            className="text-xs px-2 py-1 rounded-lg border border-border-soft hover:border-accent hover:text-accent cursor-pointer">
-                            {PAGE_REGISTRY[k].defaultLabel}
-                          </button>
-                        ))}
-                        {availableBuilder.map((p) => (
-                          <button key={p.slug} type="button" onClick={() => addItem({ kind: "builder", slug: p.slug, label: p.title })}
-                            className="text-xs px-2 py-1 rounded-lg border border-border-soft hover:border-accent hover:text-accent cursor-pointer">
-                            {p.title} <span className="text-subtle">· builder</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-subtle">Every existing page is already placed. Create a new one above.</div>
-                  )}
                 </div>
               )}
             </>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Multi-select chip input for a tab's Shows-on. Shows selected
+ *  surfaces as chips inside an input; typing filters a suggestion
+ *  dropdown of the remaining options; Enter picks the top suggestion,
+ *  Backspace on an empty input drops the last chip. Portals sort
+ *  alphabetically — the two built-ins (All / Admin) sit on top. */
+function ShowsOnChipFilter({
+  portals,
+  selected,
+  onChange,
+}: {
+  portals: Portal[];
+  selected: NavShowsOn[];
+  onChange: (next: NavShowsOn[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    function onDoc(e: MouseEvent) {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+  const sortedPortals = portals.slice().sort((a, b) => a.label.localeCompare(b.label));
+  const allOptions: Array<{ value: NavShowsOn; label: string; group: "Special" | "Portals" }> = [
+    { value: "all", label: "All", group: "Special" },
+    { value: "admin", label: "Admin", group: "Special" },
+    ...sortedPortals.map((p) => ({
+      value: `portal:${p.id}` as NavShowsOn,
+      label: p.label,
+      group: "Portals" as const,
+    })),
+  ];
+  const labelOf = (v: NavShowsOn) =>
+    allOptions.find((o) => o.value === v)?.label ?? v;
+  const unselected = allOptions.filter((o) => !selected.includes(o.value));
+  const q = query.trim().toLowerCase();
+  const suggestions = q
+    ? unselected.filter((o) => o.label.toLowerCase().includes(q))
+    : unselected;
+  function add(value: NavShowsOn) {
+    if (selected.includes(value)) return;
+    onChange([...selected, value]);
+    setQuery("");
+    inputRef.current?.focus();
+  }
+  function remove(value: NavShowsOn) {
+    onChange(selected.filter((v) => v !== value));
+    inputRef.current?.focus();
+  }
+  return (
+    <div ref={wrapRef} className="relative">
+      <div
+        className="flex flex-wrap items-center gap-1.5 bg-bg-elev-2 border border-border-soft rounded-lg px-2 py-1.5 min-h-[36px] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30 transition-colors cursor-text"
+        onClick={() => { setOpen(true); inputRef.current?.focus(); }}
+      >
+        {selected.map((v) => (
+          <span
+            key={v}
+            className="inline-flex items-center gap-1 bg-accent-soft-bg text-accent-soft-fg rounded px-1.5 py-0.5 text-xs"
+          >
+            {labelOf(v)}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); remove(v); }}
+              aria-label={`Remove ${labelOf(v)}`}
+              className="opacity-70 hover:opacity-100 text-[10px]"
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Backspace" && query === "" && selected.length > 0) {
+              e.preventDefault();
+              remove(selected[selected.length - 1]);
+            } else if (e.key === "Enter" && suggestions.length > 0) {
+              e.preventDefault();
+              add(suggestions[0].value);
+            } else if (e.key === "Escape") {
+              setOpen(false);
+            }
+          }}
+          placeholder={selected.length === 0 ? "Pick where this tab shows…" : ""}
+          className="flex-1 min-w-[120px] bg-transparent text-sm focus:outline-none placeholder:text-subtle"
+          aria-label="Filter Shows-on options"
+        />
+      </div>
+      {open && suggestions.length > 0 ? (
+        <div className="absolute z-30 left-0 right-0 mt-1 bg-bg-elev border border-border-soft rounded-lg shadow-lg max-h-64 overflow-y-auto">
+          {(["Special", "Portals"] as const).map((g) => {
+            const rows = suggestions.filter((o) => o.group === g);
+            if (rows.length === 0) return null;
+            return (
+              <div key={g}>
+                <div className="text-[10px] uppercase tracking-wider text-subtle px-3 pt-2 pb-1">{g}</div>
+                {rows.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    onClick={() => add(o.value)}
+                    className="w-full text-left text-sm px-3 py-1.5 hover:bg-bg-elev-2 cursor-pointer"
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Search picker for the Add-page flow. Input at the top, a filtered
+ *  list of available pages (registry + builder) below. Alphabetical.
+ *  Click a row to add that page to the current tab. */
+function AddPageSearch({
+  unassignedRegistry,
+  availableBuilder,
+  onPick,
+}: {
+  unassignedRegistry: string[];
+  availableBuilder: BuilderPageRef[];
+  onPick: (it: NavItemRef) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const rows: Array<{ key: string; label: string; hint: string; onClick: () => void }> = [
+    ...unassignedRegistry.map((k) => ({
+      key: `page:${k}`,
+      label: PAGE_REGISTRY[k].defaultLabel,
+      hint: PAGE_REGISTRY[k].description ?? "",
+      onClick: () => onPick({ kind: "page", pageKey: k }),
+    })),
+    ...availableBuilder.map((p) => ({
+      key: `builder:${p.slug}`,
+      label: p.title,
+      hint: "Builder page",
+      onClick: () =>
+        onPick({ kind: "builder", slug: p.slug, label: p.title }),
+    })),
+  ].sort((a, b) => a.label.localeCompare(b.label));
+  const filtered = q
+    ? rows.filter((r) => r.label.toLowerCase().includes(q) || r.hint.toLowerCase().includes(q))
+    : rows;
+  return (
+    <div className="space-y-2">
+      <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search pages to add…"
+        autoFocus
+        className="w-full bg-bg border border-border-soft rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent"
+      />
+      {rows.length === 0 ? (
+        <div className="text-[11px] text-subtle">Every existing page is already on this tab.</div>
+      ) : filtered.length === 0 ? (
+        <div className="text-[11px] text-subtle">Nothing matches &ldquo;{query}&rdquo;.</div>
+      ) : (
+        <div className="max-h-64 overflow-y-auto border border-border-softer rounded-lg">
+          {filtered.map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              onClick={r.onClick}
+              className="w-full text-left px-3 py-2 hover:bg-bg-elev-2 cursor-pointer border-b border-border-softer last:border-b-0"
+            >
+              <div className="text-sm">{r.label}</div>
+              {r.hint ? (
+                <div className="text-[11px] text-subtle line-clamp-1">{r.hint}</div>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -61,7 +61,8 @@ function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {
 
   const sections: GallerySection[] = [];
   for (const g of config.groups) {
-    if ((g.showsOn ?? "all") !== target) continue;
+    const on = g.showsOn ?? ["all"];
+    if (!on.includes(target)) continue;
     const links: GalleryLink[] = [];
     const seen = new Set<string>();
     const add = (l: GalleryLink) => {
