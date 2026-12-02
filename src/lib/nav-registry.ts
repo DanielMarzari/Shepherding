@@ -56,7 +56,7 @@ export const PAGE_REGISTRY: Record<string, PageDef> = {
   performance: { href: "/settings/performance", defaultLabel: "Performance", activeAliases: ["Performance"], description: "Why pages are slow, what's expensive, and the optimizations you can approve." },
   navigation: { href: "/settings/navigation", defaultLabel: "Navigation", activeAliases: ["Navigation"], description: "Arrange the home hub — name your layers and choose which pages live in each." },
   users: { href: "/settings/users", defaultLabel: "Users", activeAliases: ["Users"], description: "Who can sign in. Sync the Shepherd team from PCO, promote and demote admins, and archive accounts for people who leave." },
-  ministries: { href: "/ministries", defaultLabel: "Ministries", activeAliases: ["Ministries"], description: "Open a ministry to swap the left nav for the tabs and pages assigned to that ministry — until you leave and return to the full app view." },
+  portals: { href: "/portals", defaultLabel: "Portals", activeAliases: ["Portals"], description: "Open a portal to swap the left nav for the tabs and pages assigned to that portal — until you leave and return to the full app view." },
 
   // Audit & data hygiene
   "audit-membership": { href: "/membership-audit", defaultLabel: "Membership audit", activeAliases: ["Membership audit"], description: "Flags member rows that look wrong — deceased, moved out of area, status=inactive, junk names, and duplicates where BOTH records are the same membership type (the ones that inflate the count) — with a CSV export of PCO profile links so you can fix them upstream." },
@@ -127,25 +127,25 @@ export type NavItemRef =
   | { kind: "builder"; slug: string; label: string };
 
 /** Where a NavGroup (layer) shows up.
- *   - "all"             — the home hub, when the user isn't inside a ministry
- *   - "admin"           — the Settings page's hub
- *   - "ministry:<id>"   — only in the left nav of that specific ministry
+ *   - "all"           — the home hub, when the user isn't inside a portal
+ *   - "admin"         — the Settings page's hub
+ *   - "portal:<id>"   — only in the left nav of that specific portal
  *
- *  Mutually exclusive on purpose: when the user enters a ministry, the
- *  home-hub layers go away so the view shows only that ministry's work.
+ *  Mutually exclusive on purpose: when the user opens a portal, the
+ *  home-hub layers go away so the view shows only that portal's work.
  *  Admins still reach Settings through the top-right menu regardless. */
-export type NavShowsOn = "all" | "admin" | `ministry:${string}`;
+export type NavShowsOn = "all" | "admin" | `portal:${string}`;
 
-export interface Ministry {
+export interface Portal {
   id: string;
   label: string;
   /** Nav-icon id (see components/NavIcon). */
   icon?: string;
-  /** Short description shown on the Ministries portal card. */
+  /** Short description shown on the /portals card. */
   blurb?: string;
-  /** The page shown when someone enters this ministry — either a
-   *  registry page (by pageKey) or a builder page (by slug). Null means
-   *  fall back to the home hub view scoped to this ministry's layers. */
+  /** The page shown when someone opens this portal — either a registry
+   *  page (by pageKey) or a builder page (by slug). Null means fall
+   *  back to the home hub view scoped to this portal's layers. */
   landing?: NavItemRef;
 }
 
@@ -166,10 +166,10 @@ export interface NavGroup {
 }
 export interface NavConfig {
   version: number;
-  /** Ministries defined by the admin — each with its own id, name, and
-   *  landing page. NavGroups with showsOn="ministry:<id>" scope to a
-   *  specific ministry; the /ministries portal lists these entries. */
-  ministries?: Ministry[];
+  /** Portals defined by the admin — each with its own id, name, and
+   *  landing page. NavGroups with showsOn="portal:<id>" scope to a
+   *  specific portal; /portals lists these entries. */
+  portals?: Portal[];
   groups: NavGroup[];
 }
 
@@ -261,36 +261,41 @@ export const DEFAULT_NAV_CONFIG: NavConfig = {
  *  null when it's too far gone to salvage (caller falls back to the default). */
 export function sanitizeNavConfig(raw: unknown): NavConfig | null {
   if (!raw || typeof raw !== "object") return null;
-  const obj = raw as { groups?: unknown; ministries?: unknown };
+  const obj = raw as { groups?: unknown; portals?: unknown; ministries?: unknown };
   if (!Array.isArray(obj.groups)) return null;
 
-  // Ministries first, so showsOn validation below can drop references
-  // to ids that don't exist.
-  const ministries: Ministry[] = [];
-  const seenMinistry = new Set<string>();
-  if (Array.isArray(obj.ministries)) {
-    for (const m of obj.ministries) {
-      if (!m || typeof m !== "object") continue;
-      const mm = m as Partial<Ministry> & { landing?: unknown };
-      const id = typeof mm.id === "string" && mm.id.trim() ? mm.id.trim() : null;
-      const label = typeof mm.label === "string" && mm.label.trim() ? mm.label.trim() : null;
-      if (!id || !label || seenMinistry.has(id)) continue;
-      seenMinistry.add(id);
-      const icon = typeof mm.icon === "string" && mm.icon.trim() ? mm.icon.trim().slice(0, 40) : undefined;
-      const blurb = typeof mm.blurb === "string" && mm.blurb.trim() ? mm.blurb.trim().slice(0, 300) : undefined;
-      let landing: NavItemRef | undefined;
-      if (mm.landing && typeof mm.landing === "object") {
-        const ll = mm.landing as { kind?: unknown; pageKey?: unknown; slug?: unknown; label?: unknown };
-        if (ll.kind === "page" && typeof ll.pageKey === "string" && PAGE_REGISTRY[ll.pageKey]) {
-          landing = { kind: "page", pageKey: ll.pageKey };
-        } else if (ll.kind === "builder" && typeof ll.slug === "string" && ll.slug.trim()) {
-          landing = { kind: "builder", slug: ll.slug.trim(), label: typeof ll.label === "string" ? ll.label : ll.slug };
-        }
+  // Portals first, so showsOn validation below can drop references to
+  // ids that don't exist. Accept the legacy `ministries` field too, so
+  // configs saved before the rename keep rendering — same shape,
+  // different key.
+  const portals: Portal[] = [];
+  const seenPortal = new Set<string>();
+  const rawPortals = Array.isArray(obj.portals)
+    ? obj.portals
+    : Array.isArray(obj.ministries)
+      ? obj.ministries
+      : [];
+  for (const m of rawPortals) {
+    if (!m || typeof m !== "object") continue;
+    const mm = m as Partial<Portal> & { landing?: unknown };
+    const id = typeof mm.id === "string" && mm.id.trim() ? mm.id.trim() : null;
+    const label = typeof mm.label === "string" && mm.label.trim() ? mm.label.trim() : null;
+    if (!id || !label || seenPortal.has(id)) continue;
+    seenPortal.add(id);
+    const icon = typeof mm.icon === "string" && mm.icon.trim() ? mm.icon.trim().slice(0, 40) : undefined;
+    const blurb = typeof mm.blurb === "string" && mm.blurb.trim() ? mm.blurb.trim().slice(0, 300) : undefined;
+    let landing: NavItemRef | undefined;
+    if (mm.landing && typeof mm.landing === "object") {
+      const ll = mm.landing as { kind?: unknown; pageKey?: unknown; slug?: unknown; label?: unknown };
+      if (ll.kind === "page" && typeof ll.pageKey === "string" && PAGE_REGISTRY[ll.pageKey]) {
+        landing = { kind: "page", pageKey: ll.pageKey };
+      } else if (ll.kind === "builder" && typeof ll.slug === "string" && ll.slug.trim()) {
+        landing = { kind: "builder", slug: ll.slug.trim(), label: typeof ll.label === "string" ? ll.label : ll.slug };
       }
-      ministries.push({ id, label, icon, blurb, landing });
     }
+    portals.push({ id, label, icon, blurb, landing });
   }
-  const validMinistryIds = new Set(ministries.map((m) => m.id));
+  const validPortalIds = new Set(portals.map((m) => m.id));
 
   const groups: NavGroup[] = [];
   const seenGroup = new Set<string>();
@@ -321,20 +326,23 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
     const icon = typeof gg.icon === "string" && gg.icon.trim() ? gg.icon.trim().slice(0, 40) : undefined;
     const blurb = typeof gg.blurb === "string" && gg.blurb.trim() ? gg.blurb.trim().slice(0, 200) : undefined;
 
-    // showsOn is the primary field. Back-compat: derive from `surface`
-    // when the row was saved before this field existed, and from the
-    // old `ministry: true` boolean + the first available ministry id
-    // when the old flag is set.
+    // showsOn is the primary field. Accept both the new `portal:<id>`
+    // form and the legacy `ministry:<id>` form; back-fill from the
+    // older `surface` field when showsOn isn't set at all.
     let showsOn: NavShowsOn;
     const rawShowsOn = (gg as { showsOn?: unknown }).showsOn;
     if (typeof rawShowsOn === "string") {
       if (rawShowsOn === "all" || rawShowsOn === "admin") {
         showsOn = rawShowsOn;
-      } else if (rawShowsOn.startsWith("ministry:")) {
-        const mid = rawShowsOn.slice("ministry:".length);
-        showsOn = validMinistryIds.has(mid) ? (`ministry:${mid}` as NavShowsOn) : "all";
       } else {
-        showsOn = "all";
+        const pid = rawShowsOn.startsWith("portal:")
+          ? rawShowsOn.slice("portal:".length)
+          : rawShowsOn.startsWith("ministry:")
+            ? rawShowsOn.slice("ministry:".length)
+            : null;
+        showsOn = pid && validPortalIds.has(pid)
+          ? (`portal:${pid}` as NavShowsOn)
+          : "all";
       }
     } else if (gg.surface === "settings" || id === "settings-integration") {
       showsOn = "admin";
@@ -350,7 +358,7 @@ export function sanitizeNavConfig(raw: unknown): NavConfig | null {
   // default and reported the save as successful.
   if (groups.length === 0 && (obj.groups as unknown[]).length > 0) return null;
   const version = typeof (raw as { version?: unknown }).version === "number" ? (raw as { version: number }).version : 1;
-  return { version, ministries, groups };
+  return { version, portals, groups };
 }
 
 /** Groups introduced per config version — the layers that used to be hardcoded

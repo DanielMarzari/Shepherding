@@ -5,11 +5,11 @@ import {
   DEFAULT_NAV_CONFIG,
   NAV_CONFIG_VERSION,
   PAGE_REGISTRY,
-  type Ministry,
   type NavConfig,
   type NavGroup,
   type NavItemRef,
   type NavShowsOn,
+  type Portal,
 } from "@/lib/nav-registry";
 import { NavIcon, NAV_ICONS } from "@/components/NavIcon";
 import { saveNavConfigAction, createNavPageAction } from "./actions";
@@ -41,8 +41,8 @@ export function NavEditor({
   isAdmin: boolean;
 }) {
   const [groups, setGroups] = useState<NavGroup[]>(() => clone(initial.groups));
-  const [ministries, setMinistries] = useState<Ministry[]>(() =>
-    clone(initial.ministries ?? []),
+  const [portals, setPortals] = useState<Portal[]>(() =>
+    clone(initial.portals ?? []),
   );
   const [sel, setSel] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -58,18 +58,18 @@ export function NavEditor({
   const selIndex = Math.min(sel, groups.length - 1);
   const selected = groups[selIndex];
 
-  // When the selected layer is scoped to a specific ministry, each page
-  // card gets a home-icon toggle that picks the ministry's landing page.
+  // When the selected layer is scoped to a specific portal, each page
+  // card gets a home-icon toggle that picks the portal's landing page.
   // Null on home-hub / admin layers (no landing concept there).
-  const selectedMinistryId: string | null =
-    selected?.showsOn && selected.showsOn.startsWith("ministry:")
-      ? selected.showsOn.slice("ministry:".length)
+  const selectedPortalId: string | null =
+    selected?.showsOn && selected.showsOn.startsWith("portal:")
+      ? selected.showsOn.slice("portal:".length)
       : null;
-  const selectedMinistry = selectedMinistryId
-    ? ministries.find((m) => m.id === selectedMinistryId) ?? null
+  const selectedPortal = selectedPortalId
+    ? portals.find((p) => p.id === selectedPortalId) ?? null
     : null;
   function isLandingItem(it: NavItemRef): boolean {
-    const l = selectedMinistry?.landing;
+    const l = selectedPortal?.landing;
     if (!l) return false;
     if (l.kind !== it.kind) return false;
     if (l.kind === "page" && it.kind === "page") return l.pageKey === it.pageKey;
@@ -77,11 +77,11 @@ export function NavEditor({
     return false;
   }
   function toggleLanding(it: NavItemRef) {
-    if (!selectedMinistryId) return;
-    mutateMinistries((ms) => {
-      const i = ms.findIndex((m) => m.id === selectedMinistryId);
+    if (!selectedPortalId) return;
+    mutatePortals((ps) => {
+      const i = ps.findIndex((p) => p.id === selectedPortalId);
       if (i < 0) return;
-      ms[i].landing = isLandingItem(it) ? undefined : it;
+      ps[i].landing = isLandingItem(it) ? undefined : it;
     });
   }
 
@@ -118,28 +118,28 @@ export function NavEditor({
     setDirty(true);
     setMsg(null);
   };
-  const mutateMinistries = (fn: (ms: Ministry[]) => void) => {
-    const next = clone(ministries);
+  const mutatePortals = (fn: (ps: Portal[]) => void) => {
+    const next = clone(portals);
     fn(next);
-    setMinistries(next);
+    setPortals(next);
     setDirty(true);
     setMsg(null);
   };
 
   function save() {
     start(async () => {
-      // Snap any group that still points at a deleted ministry back to
+      // Snap any group that still points at a deleted portal back to
       // "all" so the layer doesn't disappear from every view.
-      const liveIds = new Set(ministries.map((m) => m.id));
+      const liveIds = new Set(portals.map((p) => p.id));
       const cleanedGroups = groups.map((g) =>
-        g.showsOn && g.showsOn.startsWith("ministry:") &&
-        !liveIds.has(g.showsOn.slice("ministry:".length))
+        g.showsOn && g.showsOn.startsWith("portal:") &&
+        !liveIds.has(g.showsOn.slice("portal:".length))
           ? { ...g, showsOn: "all" as NavShowsOn }
           : g,
       );
       const res = await saveNavConfigAction({
         version: NAV_CONFIG_VERSION,
-        ministries,
+        portals,
         groups: cleanedGroups,
       });
       setMsg({ ok: res.ok, text: res.message });
@@ -202,9 +202,9 @@ export function NavEditor({
         <span className="text-xs text-subtle ml-auto hidden md:block">Your home hub — drag layers and pages to arrange.</span>
       </div>
 
-      <MinistriesPanel
-        ministries={ministries}
-        mutate={mutateMinistries}
+      <PortalsPanel
+        portals={portals}
+        mutate={mutatePortals}
       />
 
       <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-0 rounded-xl border border-border-soft overflow-hidden">
@@ -230,8 +230,8 @@ export function NavEditor({
                 className="flex-1 min-w-0 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg rounded px-1 py-0.5"
               />
               {g.showsOn === "admin" && <span className="text-[10px] text-subtle" title="Shows on the Settings page">⚙</span>}
-              {g.showsOn?.startsWith("ministry:") && (
-                <span className="text-[10px] text-subtle" title="Shows only inside a specific ministry">⛪</span>
+              {g.showsOn?.startsWith("portal:") && (
+                <span className="text-[10px] text-subtle" title="Shows only inside a specific portal">⛪</span>
               )}
               <span className="text-[11px] text-subtle tnum">{g.items.length}</span>
               <button type="button" onClick={(e) => { e.stopPropagation(); mutate((gs) => { gs.splice(gi, 1); }); if (selIndex >= gi) setSel(Math.max(0, selIndex - 1)); }}
@@ -287,9 +287,9 @@ export function NavEditor({
                 >
                   <option value="all">All</option>
                   <option value="admin">Admin</option>
-                  {ministries.map((m) => (
-                    <option key={m.id} value={`ministry:${m.id}`}>
-                      {m.label}
+                  {portals.map((p) => (
+                    <option key={p.id} value={`portal:${p.id}`}>
+                      {p.label}
                     </option>
                   ))}
                 </select>
@@ -323,19 +323,19 @@ export function NavEditor({
                     >
                       <button type="button" onClick={() => mutate((gs) => { gs[selIndex].items.splice(ii, 1); })}
                         aria-label={`Remove ${itemLabel(it)}`} className="absolute top-3 right-3 text-subtle hover:text-warn-soft-fg text-sm cursor-pointer">✕</button>
-                      {selectedMinistry ? (
+                      {selectedPortal ? (
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); toggleLanding(it); }}
                           aria-label={
                             isLandingItem(it)
-                              ? `${itemLabel(it)} is the ${selectedMinistry.label} landing page`
-                              : `Make ${itemLabel(it)} the ${selectedMinistry.label} landing page`
+                              ? `${itemLabel(it)} is the ${selectedPortal.label} landing page`
+                              : `Make ${itemLabel(it)} the ${selectedPortal.label} landing page`
                           }
                           title={
                             isLandingItem(it)
-                              ? `Landing page for ${selectedMinistry.label} — click to clear`
-                              : `Make this the landing page for ${selectedMinistry.label}`
+                              ? `Landing page for ${selectedPortal.label} — click to clear`
+                              : `Make this the landing page for ${selectedPortal.label}`
                           }
                           className={`absolute top-3 right-8 cursor-pointer transition-colors ${isLandingItem(it) ? "text-accent" : "text-subtle hover:text-fg"}`}
                         >
@@ -420,18 +420,18 @@ function HomeIcon({ filled }: { filled: boolean }) {
   );
 }
 
-/** Ministries management at the top of the Nav Builder. Each ministry
- *  is just a name; assign layers to it via each layer's Shows-on
- *  dropdown, and mark the landing page by clicking the home icon on a
- *  page card inside one of this ministry's layers. */
-function MinistriesPanel({
-  ministries,
+/** Portals management at the top of the Nav Builder. Each portal is a
+ *  name plus an optional description; assign layers to it via each
+ *  layer's Shows-on dropdown, and mark the landing page by clicking the
+ *  home icon on a page card inside one of this portal's layers. */
+function PortalsPanel({
+  portals,
   mutate,
 }: {
-  ministries: Ministry[];
-  mutate: (fn: (ms: Ministry[]) => void) => void;
+  portals: Portal[];
+  mutate: (fn: (ps: Portal[]) => void) => void;
 }) {
-  const [open, setOpen] = useState(ministries.length > 0);
+  const [open, setOpen] = useState(portals.length > 0);
   return (
     <div className="rounded-xl border border-border-soft overflow-hidden">
       <button
@@ -440,65 +440,65 @@ function MinistriesPanel({
         className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left bg-bg-elev-2/40 hover:bg-bg-elev-2 cursor-pointer"
       >
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold">Ministries</span>
+          <span className="text-sm font-semibold">Portals</span>
           <span className="text-xs text-subtle">
-            {ministries.length === 0 ? "none yet" : `${ministries.length} defined`}
+            {portals.length === 0 ? "none yet" : `${portals.length} defined`}
           </span>
         </div>
         <span className="text-xs text-subtle">{open ? "Hide" : "Show"}</span>
       </button>
       {open ? (
         <div className="p-4 space-y-3">
-          {ministries.length === 0 ? (
+          {portals.length === 0 ? (
             <p className="text-xs text-muted">
-              A ministry is a named view the left nav swaps into when a
-              visitor opens it on <code>/ministries</code>. Create one here,
+              A portal is a named view the left nav swaps into when a
+              visitor opens it on <code>/portals</code>. Create one here,
               then assign layers to it with each layer&apos;s Shows-on
-              dropdown, and click the home icon on a page card to mark that
-              page as the ministry&apos;s landing.
+              dropdown, and click the home icon on a page card to mark
+              that page as the portal&apos;s landing.
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {ministries.map((m, i) => (
+              {portals.map((p, i) => (
                 <li
-                  key={m.id}
+                  key={p.id}
                   className="rounded-lg border border-border-soft px-3 py-1.5"
                 >
                   <div className="flex items-center gap-2">
                     <input
-                      value={m.label}
+                      value={p.label}
                       onChange={(e) =>
-                        mutate((ms) => {
-                          ms[i].label = e.target.value;
+                        mutate((ps) => {
+                          ps[i].label = e.target.value;
                         })
                       }
-                      aria-label="Ministry name"
+                      aria-label="Portal name"
                       className="flex-1 bg-transparent text-sm font-medium focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5"
                     />
                     <button
                       type="button"
                       onClick={() =>
-                        mutate((ms) => {
-                          ms.splice(i, 1);
+                        mutate((ps) => {
+                          ps.splice(i, 1);
                         })
                       }
-                      aria-label={`Delete ${m.label}`}
+                      aria-label={`Delete ${p.label}`}
                       className="text-subtle hover:text-warn-soft-fg text-xs"
                     >
                       ✕
                     </button>
                   </div>
                   <input
-                    value={m.blurb ?? ""}
+                    value={p.blurb ?? ""}
                     onChange={(e) =>
-                      mutate((ms) => {
-                        ms[i].blurb = e.target.value.trim()
+                      mutate((ps) => {
+                        ps[i].blurb = e.target.value.trim()
                           ? e.target.value
                           : undefined;
                       })
                     }
                     placeholder="Description (optional)"
-                    aria-label="Ministry description"
+                    aria-label="Portal description"
                     className="w-full text-xs text-muted bg-transparent focus:outline-none focus:bg-bg-elev-2 rounded px-1 py-0.5 mt-0.5 placeholder:text-subtle"
                   />
                 </li>
@@ -508,16 +508,16 @@ function MinistriesPanel({
           <button
             type="button"
             onClick={() =>
-              mutate((ms) => {
-                ms.push({
-                  id: `min-${ms.length}-${Math.random().toString(36).slice(2, 7)}`,
-                  label: "New ministry",
+              mutate((ps) => {
+                ps.push({
+                  id: `portal-${ps.length}-${Math.random().toString(36).slice(2, 7)}`,
+                  label: "New portal",
                 });
               })
             }
             className="text-sm px-3 py-1.5 rounded-lg border border-dashed border-border-soft text-accent hover:border-accent hover:bg-accent-soft-bg cursor-pointer"
           >
-            + Add a ministry
+            + Add a portal
           </button>
         </div>
       ) : null}

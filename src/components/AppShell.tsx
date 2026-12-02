@@ -5,10 +5,10 @@ import { getSession } from "@/lib/auth";
 import { SearchBar } from "./SearchBar";
 import { UserMenu } from "./UserMenu";
 import { GalleryHub } from "./GalleryHub";
-import { buildHubSections, buildMinistryHubSections } from "@/lib/hub-sections";
+import { buildHubSections, buildPortalHubSections } from "@/lib/hub-sections";
 import { getPinnedKeys } from "@/lib/nav-config-db";
-import { resolveCurrentMinistry } from "@/lib/ministry-context";
-import { leaveMinistryAction } from "@/app/(app)/ministries/actions";
+import { resolveCurrentPortal } from "@/lib/portal-context";
+import { leavePortalAction } from "@/app/(app)/portals/actions";
 
 // There is no left sidebar anymore — navigation lives on the home hub (the
 // See-More-style gallery) reached via the logo, and the account menu floats
@@ -52,13 +52,13 @@ export async function AppShell({
 }) {
   const session = await getSession();
   const name = session?.user.name ?? "";
-  const ministry = session?.orgId != null
-    ? await resolveCurrentMinistry(session.orgId)
+  const portal = session?.orgId != null
+    ? await resolveCurrentPortal(session.orgId)
     : null;
   const useHub = rail && session?.orgId != null;
   const sections = useHub
-    ? ministry
-      ? buildMinistryHubSections(session!.orgId!, ministry.id)
+    ? portal
+      ? buildPortalHubSections(session!.orgId!, portal.id)
       : buildHubSections(session!.orgId!)
     : [];
   return (
@@ -66,7 +66,7 @@ export async function AppShell({
       <header className={TOPBAR}>
         <Brand breadcrumb={breadcrumb} />
         <div className="flex items-center gap-3 shrink-0">
-          {ministry ? <MinistryBadge name={ministry.label} /> : null}
+          {portal ? <PortalBadge name={portal.label} /> : null}
           <SearchBar />
           {session ? (
             <UserMenu name={name} email={session.user.email} initials={initials(name)} />
@@ -97,22 +97,22 @@ export async function AppShell({
   );
 }
 
-/** The "you are inside a ministry" pill in the top bar.
+/** The "you are inside a portal" pill in the top bar.
  *
- *    - The label is a link to /ministries so the user can switch without
+ *    - The label is a link to /portals so the user can switch without
  *      leaving the current context first.
  *    - The Leave button clears the cookie and returns to the home hub. */
-function MinistryBadge({ name }: { name: string }) {
+function PortalBadge({ name }: { name: string }) {
   return (
     <div className="hidden sm:flex items-center gap-1.5 text-xs">
       <Link
-        href="/ministries"
+        href="/portals"
         className="px-2 py-1 rounded-full bg-accent-soft-bg text-accent-soft-fg font-medium hover:brightness-110"
-        title="Switch to a different ministry"
+        title="Switch to a different portal"
       >
         {name}
       </Link>
-      <form action={leaveMinistryAction}>
+      <form action={leavePortalAction}>
         <button
           type="submit"
           className="px-2 py-1 rounded-full border border-border-soft hover:border-accent hover:text-accent"

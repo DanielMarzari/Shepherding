@@ -34,12 +34,12 @@ export function buildSettingsSections(orgId: number): GallerySection[] {
   return sectionsFor(orgId, "admin");
 }
 
-/** The rail the hub renders while the user is "inside" a ministry —
- *  only layers that have been marked to show on that specific ministry.
- *  Empty when no layer targets it (caller's choice to show a placeholder
- *  or fall back to the full hub). */
-export function buildMinistryHubSections(orgId: number, ministryId: string): GallerySection[] {
-  return sectionsFor(orgId, `ministry:${ministryId}` as NavShowsOn);
+/** The rail the hub renders while the user is "inside" a portal — only
+ *  layers that have been marked to show on that specific portal. Empty
+ *  when no layer targets it (caller's choice to show a placeholder or
+ *  fall back to the full hub). */
+export function buildPortalHubSections(orgId: number, portalId: string): GallerySection[] {
+  return sectionsFor(orgId, `portal:${portalId}` as NavShowsOn);
 }
 
 function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {

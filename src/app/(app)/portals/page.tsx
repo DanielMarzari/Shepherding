@@ -2,23 +2,23 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { Card } from "@/components/ui";
 import { requireOrg } from "@/lib/auth";
-import { listMinistries, resolveCurrentMinistry } from "@/lib/ministry-context";
+import { listPortals, resolveCurrentPortal } from "@/lib/portal-context";
 import { PAGE_REGISTRY } from "@/lib/nav-registry";
-import { enterMinistryAction, leaveMinistryAction } from "./actions";
+import { enterPortalAction, leavePortalAction } from "./actions";
 
-export default async function MinistriesPage() {
+export default async function PortalsPage() {
   const session = await requireOrg();
-  const ministries = listMinistries(session.orgId);
-  const current = await resolveCurrentMinistry(session.orgId);
+  const portals = listPortals(session.orgId);
+  const current = await resolveCurrentPortal(session.orgId);
 
   return (
-    <AppShell active="Ministries" breadcrumb="Ministries" rail={false}>
+    <AppShell active="Portals" breadcrumb="Portals" rail={false}>
       <div className="px-5 md:px-7 py-7 space-y-6">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Ministries</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Portals</h1>
           <p className="text-muted text-sm mt-1.5 max-w-3xl leading-relaxed">
-            Open a ministry to swap the left nav for the tabs and pages
-            you&apos;ve assigned to it. Create and edit ministries, and
+            Open a portal to swap the left nav for the tabs and pages
+            you&apos;ve assigned to it. Create and edit portals, and
             decide which layers belong to each, on{" "}
             <Link href="/settings/navigation" className="text-accent hover:underline">
               /settings/navigation
@@ -36,7 +36,7 @@ export default async function MinistriesPage() {
                 </div>
                 <div className="text-base font-medium">{current.label}</div>
               </div>
-              <form action={leaveMinistryAction}>
+              <form action={leavePortalAction}>
                 <button
                   type="submit"
                   className="text-xs px-3 py-1.5 rounded border border-border-soft hover:border-accent hover:text-accent"
@@ -48,29 +48,29 @@ export default async function MinistriesPage() {
           </Card>
         ) : null}
 
-        {ministries.length === 0 ? (
+        {portals.length === 0 ? (
           <Card className="p-8 text-center">
             <p className="text-sm text-muted">
-              No ministries yet. Open{" "}
+              No portals yet. Open{" "}
               <Link
                 href="/settings/navigation"
                 className="text-accent hover:underline"
               >
                 /settings/navigation
               </Link>{" "}
-              and create one in the Ministries panel at the top.
+              and create one in the Portals panel at the top.
             </p>
           </Card>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ministries.map((m) => (
-              <MinistryCard
-                key={m.id}
-                id={m.id}
-                label={m.label}
-                blurb={m.blurb}
-                landingLabel={landingLabel(m.landing)}
-                isCurrent={current?.id === m.id}
+            {portals.map((p) => (
+              <PortalCard
+                key={p.id}
+                id={p.id}
+                label={p.label}
+                blurb={p.blurb}
+                landingLabel={landingLabel(p.landing)}
+                isCurrent={current?.id === p.id}
               />
             ))}
           </div>
@@ -93,7 +93,7 @@ function landingLabel(
   return landing.label;
 }
 
-function MinistryCard({
+function PortalCard({
   id,
   label,
   blurb,
@@ -117,13 +117,13 @@ function MinistryCard({
           Opens on <span className="text-fg">{landingLabel}</span>
         </p>
       ) : null}
-      <form action={enterMinistryAction} className="mt-3">
+      <form action={enterPortalAction} className="mt-3">
         <input type="hidden" name="id" value={id} />
         <button
           type="submit"
           className="text-xs px-3 py-1.5 rounded bg-accent text-[var(--accent-fg)] font-medium"
         >
-          {isCurrent ? "Open" : "Open"}
+          Open
         </button>
       </form>
     </Card>
