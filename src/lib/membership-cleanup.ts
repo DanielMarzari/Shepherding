@@ -1,6 +1,6 @@
 import "server-only";
 import { getDb } from "./db";
-import { getMembershipAudit } from "./membership-audit";
+import { isDeceasedReason, isMovedAwayReason } from "./membership-audit";
 import { PCOClient, type PCOResource } from "./pco-client";
 import { getDecryptedCreds } from "./pco";
 import { ccApiGet, ccApiPost } from "./constant-contact";
@@ -96,8 +96,56 @@ export interface CleanupSummary {
 }
 
 export function getCleanupSummary(orgId: number): CleanupSummary {
-  const audit = getMembershipAudit(orgId, MEMBERSHIP_TYPE);
   const db = getDb();
+
+  // Lean Members-with-flags query. Rebuilt here instead of calling
+  // getMembershipAudit because that function fires two correlated
+  // subqueries per row for vote data (lastVotedYear, votesCast) this
+  // page doesn't show, and the pair of extra lookups × ~1000 Members
+  // × first-load disk I/O added ~800 ms on prod. The flag set below is
+  // the subset isConflictRow depends on (Deceased, Moved out of area,
+  // Inactive in PCO); the audit page remains the place to go for the
+  // richer set (duplicates, membership date, junk names).
+  const peopleRows = db
+    .prepare(
+      `SELECT
+         p.pco_id          AS pcoId,
+         p.first_name      AS firstName,
+         p.last_name       AS lastName,
+         p.status          AS status,
+         p.inactivated_at  AS inactivatedAt,
+         p.inactive_reason AS inactiveReason,
+         COALESCE(pa.in_worship_lane,   0)
+           + COALESCE(pa.in_serving_lane,   0)
+           + COALESCE(pa.in_community_lane, 0)
+           + COALESCE(pa.in_giving_lane,    0)
+           + COALESCE(pa.in_outreach_lane,  0) AS laneCount,
+         pa.last_activity_at AS lastActivityAt,
+         dod.value_on        AS diedOn
+       FROM pco_people p
+       LEFT JOIN person_activity pa
+         ON pa.org_id = p.org_id AND pa.person_id = p.pco_id
+       LEFT JOIN pco_person_fields dod
+         ON dod.org_id = p.org_id AND dod.person_id = p.pco_id
+        AND dod.field_name = 'Date of Death'
+       WHERE p.org_id = ? AND p.membership_type = ?`,
+    )
+    .all(orgId, MEMBERSHIP_TYPE) as Array<{
+    pcoId: string;
+    firstName: string | null;
+    lastName: string | null;
+    status: string | null;
+    inactivatedAt: string | null;
+    inactiveReason: string | null;
+    laneCount: number;
+    lastActivityAt: string | null;
+    diedOn: string | null;
+  }>;
+
+  const refreshed = db
+    .prepare("SELECT MAX(refreshed_at) AS at FROM person_activity WHERE org_id = ?")
+    .get(orgId) as { at: string | null } | undefined;
+
   const feedbackRows = db
     .prepare(
       `SELECT f.person_id AS personId, f.unmatched_name AS unmatchedName,
@@ -128,7 +176,7 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
   const nonMember: NonMemberFeedbackRow[] = [];
   const unmatched: UnmatchedFeedbackRow[] = [];
   let latestUploadAt: string | null = null;
-  const auditIds = new Set(audit.rows.map((r) => r.pcoId));
+  const memberIds = new Set(peopleRows.map((r) => r.pcoId));
   for (const f of feedbackRows) {
     const mark: StaffMark = {
       isHere: f.isHere === 1,
@@ -137,7 +185,7 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     };
     if (!latestUploadAt || f.uploadedAt > latestUploadAt) latestUploadAt = f.uploadedAt;
     if (f.personId) {
-      if (auditIds.has(f.personId)) {
+      if (memberIds.has(f.personId)) {
         byPersonId.set(f.personId, mark);
       } else {
         nonMember.push({
@@ -154,20 +202,38 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     }
   }
 
-  const rows: CleanupRow[] = audit.rows.map((r) => {
+  const now = Date.now();
+  const MS_PER_DAY = 86_400_000;
+  const rows: CleanupRow[] = peopleRows.map((r) => {
     const mark = byPersonId.get(r.pcoId) ?? null;
     const isHere = mark?.isHere === true;
     const isGone = mark?.isGone === true;
+    const firstName = r.firstName?.trim() || null;
+    const lastName = r.lastName?.trim() || null;
+    const fullName =
+      [firstName, lastName].filter(Boolean).join(" ") || `(unknown #${r.pcoId})`;
+
+    const flags: string[] = [];
+    if (r.diedOn || isDeceasedReason(r.inactiveReason)) flags.push("Deceased");
+    if (isMovedAwayReason(r.inactiveReason)) flags.push("Moved out of area");
+    if ((r.status ?? "").toLowerCase() === "inactive" || r.inactivatedAt) {
+      flags.push("Inactive in PCO");
+    }
+
+    const daysSince = r.lastActivityAt
+      ? Math.max(0, Math.floor((now - Date.parse(r.lastActivityAt)) / MS_PER_DAY))
+      : null;
+
     return {
       pcoId: r.pcoId,
-      fullName: r.fullName,
-      firstName: r.firstName,
-      lastName: r.lastName,
-      flags: r.flags,
+      fullName,
+      firstName,
+      lastName,
+      flags,
       laneCount: r.laneCount,
-      memberSince: r.memberSince,
+      memberSince: null,
       lastActivityAt: r.lastActivityAt,
-      daysSince: r.daysSince,
+      daysSince,
       isHere,
       isGone,
       isUnknown: !isHere && !isGone,
@@ -202,7 +268,7 @@ export function getCleanupSummary(orgId: number): CleanupSummary {
     nonMember,
     unmatched,
     latestUploadAt,
-    refreshedAt: audit.refreshedAt,
+    refreshedAt: refreshed?.at ?? null,
     totals,
   };
 }

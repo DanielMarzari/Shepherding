@@ -51,11 +51,11 @@ interface RawRow {
 
 /** PCO's inactive reasons are free text an admin can rename, so match on
  *  the words rather than the exact labels this organisation happens to use. */
-function isDeceasedReason(reason: string | null): boolean {
+export function isDeceasedReason(reason: string | null): boolean {
   return reason != null && /deceas|decease?d|died|death/i.test(reason);
 }
 
-function isMovedAwayReason(reason: string | null): boolean {
+export function isMovedAwayReason(reason: string | null): boolean {
   return reason != null && /moved|relocat/i.test(reason);
 }
 
