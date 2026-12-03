@@ -5,7 +5,7 @@ import { GalleryHub } from "@/components/GalleryHub";
 import { PieChart } from "@/components/charts";
 import { requireOrg } from "@/lib/auth";
 import { getOrgSnapshot, getStaleSnapshotNotice } from "@/lib/dashboard-refresh";
-import { buildHubSections } from "@/lib/hub-sections";
+import { buildHubSections, buildPortalHubSections } from "@/lib/hub-sections";
 import { getPinnedKeys } from "@/lib/nav-config-db";
 import { getSyncSettings } from "@/lib/pco";
 import { getClassificationCounts } from "@/lib/people-read";
@@ -27,9 +27,15 @@ export default async function HomePage() {
   // Two single-row index lookups (see getSnapshotFreshness) — cheap enough
   // for every render of the busiest page.
   const staleNotice = getStaleSnapshotNotice(session.orgId);
-  const hubSections = buildHubSections(session.orgId);
   const pinned = getPinnedKeys(session.orgId, session.user.id);
   const currentPortal = await resolveCurrentPortal(session.orgId);
+  // The home page renders its own GalleryHub (so it can own the home
+  // widgets), so AppShell's portal-aware rail never runs here. Swap
+  // in the portal's sections ourselves when one is active, else the
+  // rail silently stays on the global "all" hub even inside a portal.
+  const hubSections = currentPortal
+    ? buildPortalHubSections(session.orgId, currentPortal.id)
+    : buildHubSections(session.orgId);
   const portals = currentPortal === null ? listPortals(session.orgId) : [];
   return (
     <AppShell active="Home" breadcrumb="Home" rail={false}>
