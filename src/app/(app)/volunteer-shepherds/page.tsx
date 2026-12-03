@@ -16,6 +16,11 @@ export default async function VolunteerShepherdsPage() {
     (a, b) => b[1] - a[1],
   );
 
+  // How many ministries each person is tagged in, so you can skim the
+  // single-ministry folks apart from the multi-ministry ones.
+  const unassigned = rows.filter((r) => r.ministries.length === 0).length;
+  const multi = rows.filter((r) => r.ministries.length > 1).length;
+
   return (
     <AppShell
       active="Volunteer shepherds"
@@ -36,6 +41,13 @@ export default async function VolunteerShepherdsPage() {
 
         <div className="flex flex-wrap items-center gap-4 text-sm">
           <Stat n={rows.length} label="volunteer shepherds" />
+          <Stat n={multi} label="in multiple ministries" tone="muted" />
+          <Stat
+            n={unassigned}
+            label="no other ministry tags"
+            tone={unassigned > 0 ? undefined : "muted"}
+          />
+          <span className="text-subtle text-xs">·</span>
           {membershipBreakdown.map(([k, n]) => (
             <Stat key={k} n={n} label={k} tone="muted" />
           ))}
@@ -46,6 +58,7 @@ export default async function VolunteerShepherdsPage() {
             <thead className="bg-bg-elev-2/40 text-left text-xs uppercase tracking-wide text-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">Name</th>
+                <th className="px-3 py-2 font-medium">Ministries</th>
                 <th className="px-3 py-2 font-medium">Membership</th>
                 <th className="px-3 py-2 font-medium">Status</th>
                 <th className="px-3 py-2 font-medium">Last activity</th>
@@ -55,7 +68,7 @@ export default async function VolunteerShepherdsPage() {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-3 py-8 text-center text-subtle">
+                  <td colSpan={6} className="px-3 py-8 text-center text-subtle">
                     No volunteer shepherds synced yet.
                   </td>
                 </tr>
@@ -63,17 +76,37 @@ export default async function VolunteerShepherdsPage() {
                 rows.map((r) => (
                   <tr
                     key={r.pcoId}
-                    className="border-t border-border-soft hover:bg-bg-elev-2/30"
+                    className="border-t border-border-soft align-top hover:bg-bg-elev-2/30"
                   >
-                    <td className="px-3 py-2 font-medium">{r.fullName}</td>
-                    <td className="px-3 py-2 text-muted">
+                    <td className="px-3 py-2 font-medium whitespace-nowrap">
+                      {r.fullName}
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.ministries.length === 0 ? (
+                        <span className="text-xs text-warn-soft-fg">—</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1 max-w-md">
+                          {r.ministries.map((m) => (
+                            <span
+                              key={m}
+                              className="px-1.5 py-0.5 rounded bg-bg-elev-2 text-xs text-muted"
+                            >
+                              {m}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-muted whitespace-nowrap">
                       {r.membershipType ?? "—"}
                     </td>
-                    <td className="px-3 py-2 text-muted">{r.status ?? "—"}</td>
-                    <td className="px-3 py-2 text-xs text-subtle tabular-nums">
+                    <td className="px-3 py-2 text-muted whitespace-nowrap">
+                      {r.status ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-subtle tabular-nums whitespace-nowrap">
                       {formatDate(r.lastActivityAt)}
                     </td>
-                    <td className="px-3 py-2 text-xs">
+                    <td className="px-3 py-2 text-xs whitespace-nowrap">
                       <a
                         href={`https://people.planningcenteronline.com/people/${r.pcoId}`}
                         target="_blank"
