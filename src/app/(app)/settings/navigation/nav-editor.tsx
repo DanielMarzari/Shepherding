@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
-  DEFAULT_NAV_CONFIG,
   NAV_CONFIG_VERSION,
   PAGE_REGISTRY,
   type NavConfig,
@@ -164,10 +163,20 @@ export function NavEditor({
         portals,
         groups: cleanedGroups,
       });
-      setMsg({ ok: res.ok, text: res.message });
+      setMsg({ ok: res.ok, text: res.ok ? "Saved" : res.message });
       if (res.ok) setDirty(false);
     });
   }
+  // Auto-save: debounce 700ms after the last edit. `save` closes over the
+  // latest groups/portals every render, so a ref keeps the timer pointing
+  // at the current closure instead of the one at effect-mount time.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => { saveRef.current(); }, 700);
+    return () => clearTimeout(t);
+  }, [groups, portals, dirty]);
   function addLayer() {
     mutate((gs) => { gs.push({ id: `tab-${gs.length}-${Math.random().toString(36).slice(2, 7)}`, label: "New tab", mode: "top", icon: "layers", items: [] }); });
     setSel(groups.length);
@@ -210,18 +219,17 @@ export function NavEditor({
 
   return (
     <div className="space-y-4" onDragEnd={() => { dragLayer.current = null; dragCard.current = null; setOver(null); }}>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={save} disabled={pending || !dirty}
-          className="text-sm px-3 py-1.5 rounded-lg border border-accent text-accent hover:bg-accent hover:text-bg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-accent cursor-pointer transition-colors">
-          {pending ? "Saving…" : "Save"}
-        </button>
-        <button type="button" onClick={() => { setGroups(clone(DEFAULT_NAV_CONFIG.groups)); setSel(0); setDirty(true); setMsg(null); }}
-          disabled={pending} className="text-sm px-3 py-1.5 rounded-lg border border-border-soft text-muted hover:text-fg hover:border-accent cursor-pointer transition-colors">
-          Reset to default
-        </button>
-        {dirty && !msg && <span className="text-xs text-subtle">Unsaved changes</span>}
-        {msg && <span className={`text-xs ${msg.ok ? "text-good-soft-fg" : "text-warn-soft-fg"}`}>{msg.text}</span>}
-        <span className="text-xs text-subtle ml-auto hidden md:block">Your home hub — drag tabs and pages to arrange.</span>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {pending ? (
+          <span className="text-subtle">Saving…</span>
+        ) : dirty ? (
+          <span className="text-subtle">Editing…</span>
+        ) : msg ? (
+          <span className={msg.ok ? "text-good-soft-fg" : "text-warn-soft-fg"}>{msg.text}</span>
+        ) : (
+          <span className="text-subtle">All changes saved</span>
+        )}
+        <span className="text-subtle ml-auto hidden md:block">Your home hub — drag tabs and pages to arrange.</span>
       </div>
 
       <PortalsPanel
@@ -229,9 +237,9 @@ export function NavEditor({
         mutate={mutatePortals}
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-0 rounded-xl border border-border-soft overflow-hidden">
+      <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-0 rounded-xl border border-border-soft">
         {/* Rail = layers */}
-        <div className="bg-bg-elev-2/40 border-b md:border-b-0 md:border-r border-border-soft p-2.5 space-y-1">
+        <div className="bg-bg-elev-2/40 rounded-t-xl md:rounded-t-none md:rounded-l-xl border-b md:border-b-0 md:border-r border-border-soft p-2.5 space-y-1">
           {groups.map((g, gi) => (
             <div
               key={gi}
