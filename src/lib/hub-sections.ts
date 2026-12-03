@@ -79,10 +79,15 @@ function sectionsFor(orgId: number, target: NavShowsOn): GallerySection[] {
     };
     for (const it of g.items) {
       // Per-item filter only applies in a portal view AND only when the
-      // tab is in "filtered" mode. In other modes every item shows.
+      // tab is in "filtered" mode. In "filtered" mode every item has to
+      // opt-in to the portal it should appear on; an untagged item shows
+      // nowhere (Dan 2026-12-03: the untagged pages in his Faith
+      // Students portal's MIR tab were only ever supposed to show in the
+      // portals they were tagged for).
       if (isPortal && viaFiltered) {
         const itemOn = it.showsOn;
-        if (itemOn && itemOn.length > 0 && !itemOn.includes(target as `portal:${string}`)) continue;
+        if (!itemOn || itemOn.length === 0) continue;
+        if (!itemOn.includes(target as `portal:${string}`)) continue;
       }
       if (it.kind === "page") {
         const def = PAGE_REGISTRY[it.pageKey];
