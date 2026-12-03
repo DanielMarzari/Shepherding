@@ -57,6 +57,7 @@ export const PAGE_REGISTRY: Record<string, PageDef> = {
   navigation: { href: "/settings/navigation", defaultLabel: "Navigation", activeAliases: ["Navigation"], description: "Arrange the home hub — name your layers and choose which pages live in each." },
   users: { href: "/settings/users", defaultLabel: "Users", activeAliases: ["Users"], description: "Who can sign in. Sync the Shepherd team from PCO, promote and demote admins, and archive accounts for people who leave." },
   portals: { href: "/portals", defaultLabel: "Portals", activeAliases: ["Portals"], description: "Open a portal to swap the left nav for the tabs and pages assigned to that portal — until you leave and return to the full app view." },
+  "page-audit": { href: "/page-audit", defaultLabel: "Page audit", activeAliases: ["Page audit"], description: "Every page the app knows about — registry routes and builder pages — with where each one is placed. Spot pages that need fixing, pages not on any tab, and leftovers worth deleting." },
 
   // Audit & data hygiene
   "audit-membership": { href: "/membership-audit", defaultLabel: "Membership audit", activeAliases: ["Membership audit"], description: "Flags member rows that look wrong — deceased, moved out of area, status=inactive, junk names, and duplicates where BOTH records are the same membership type (the ones that inflate the count) — with a CSV export of PCO profile links so you can fix them upstream." },
