@@ -2,7 +2,13 @@ import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { requireOrg } from "@/lib/auth";
 import { listShepherdVolunteerConnections } from "@/lib/shepherd-volunteer-connections";
-import { TARGET_KIND_LABELS } from "@/lib/assignments-types";
+import {
+  TARGET_KIND_LABELS,
+  type TargetKind,
+  type TargetOption,
+  listTargetOptions,
+} from "@/lib/assignments-read";
+import { optionReachCounts } from "@/lib/shepherd-oversight";
 import { ConnectionsTable } from "./connections-table";
 
 /** For each staff shepherd, what they oversee and the volunteer shepherds
@@ -11,7 +17,19 @@ import { ConnectionsTable } from "./connections-table";
  *  evenly against capacity. */
 export default async function VolunteerConnectionsPage() {
   const session = await requireOrg();
+  const isAdmin = session.role === "admin";
   const shepherds = listShepherdVolunteerConnections(session.orgId);
+
+  // Picker data for the inline Add-connection modal. These are the same
+  // reads the per-shepherd page does — fetched once here and reused by
+  // every row's modal instead of refetching per shepherd.
+  const targetsByKind = Object.fromEntries(
+    (Object.keys(TARGET_KIND_LABELS) as TargetKind[]).map((k) => [
+      k,
+      listTargetOptions(session.orgId, k),
+    ]),
+  ) as Record<TargetKind, TargetOption[]>;
+  const counts = optionReachCounts(session.orgId);
 
   const totalVolunteers = new Set<string>();
   for (const s of shepherds) {
@@ -77,6 +95,9 @@ export default async function VolunteerConnectionsPage() {
         <ConnectionsTable
           shepherds={shepherds}
           kindLabels={TARGET_KIND_LABELS}
+          targetsByKind={targetsByKind}
+          counts={counts}
+          isAdmin={isAdmin}
         />
       </div>
     </AppShell>

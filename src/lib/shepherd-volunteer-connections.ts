@@ -29,6 +29,9 @@ interface PIIBlob {
 export interface ConnectionPerson {
   personId: string;
   name: string;
+  membershipType: string | null;
+  status: string | null;
+  lastActivityAt: string | null;
 }
 
 export interface VolunteerConnection {
@@ -309,11 +312,18 @@ export function listShepherdVolunteerConnections(
   }
   for (const id of shepherdIds) allPersonIds.add(id);
   const nameById = new Map<string, string>();
+  interface PersonMeta {
+    membershipType: string | null;
+    status: string | null;
+    lastActivityAt: string | null;
+  }
+  const metaById = new Map<string, PersonMeta>();
   if (allPersonIds.size > 0) {
     const ids = [...allPersonIds];
     const rows = db
       .prepare(
-        `SELECT pco_id, enc_pii, first_name, last_name
+        `SELECT pco_id, enc_pii, first_name, last_name,
+                membership_type, status, last_activity_at
            FROM pco_people
           WHERE org_id = ? AND pco_id IN (${ph(ids)})`,
       )
@@ -322,6 +332,9 @@ export function listShepherdVolunteerConnections(
       enc_pii: string | null;
       first_name: string | null;
       last_name: string | null;
+      membership_type: string | null;
+      status: string | null;
+      last_activity_at: string | null;
     }>;
     for (const r of rows) {
       let f = r.first_name;
@@ -332,6 +345,11 @@ export function listShepherdVolunteerConnections(
         l = l ?? pii.last_name ?? null;
       }
       nameById.set(r.pco_id, nameOf(f, l, r.pco_id));
+      metaById.set(r.pco_id, {
+        membershipType: r.membership_type,
+        status: r.status,
+        lastActivityAt: r.last_activity_at,
+      });
     }
   }
 
@@ -366,9 +384,13 @@ export function listShepherdVolunteerConnections(
     const dedup = new Map<string, ConnectionPerson>();
     for (const h of hits) {
       if (dedup.has(h.personId)) continue;
+      const meta = metaById.get(h.personId);
       dedup.set(h.personId, {
         personId: h.personId,
         name: nameById.get(h.personId) ?? `(unknown #${h.personId})`,
+        membershipType: meta?.membershipType ?? null,
+        status: meta?.status ?? null,
+        lastActivityAt: meta?.lastActivityAt ?? null,
       });
     }
     const people = [...dedup.values()].sort((x, y) =>

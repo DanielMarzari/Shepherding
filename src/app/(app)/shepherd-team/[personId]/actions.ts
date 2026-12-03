@@ -25,6 +25,7 @@ function revalidateAll(shepherdPersonId: string) {
     "/shepherd-team",
     "/shepherd-team/assign",
     "/shepherd-team/bandwidth",
+    "/shepherd-team/volunteer-connections",
     "/shepherd-map",
   ]) {
     revalidatePath(p);
