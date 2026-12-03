@@ -339,6 +339,8 @@ function Detail({
 const KIND_TONE: Record<TargetKind, string> = {
   group: "text-accent border-accent/40",
   group_type: "text-accent border-accent/40",
+  group_leaders: "text-accent border-accent/40",
+  group_type_leaders: "text-accent border-accent/40",
   team: "text-warn-soft-fg border-warn-soft-fg/40",
   service_type: "text-warn-soft-fg border-warn-soft-fg/40",
   team_position: "text-warn-soft-fg border-warn-soft-fg/40",

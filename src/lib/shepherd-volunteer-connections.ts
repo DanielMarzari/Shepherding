@@ -162,6 +162,49 @@ export function listShepherdVolunteerConnections(
     fan("group", rows);
   }
 
+  // group_leaders: pco_group_memberships filtered to role = 'leader'
+  const groupLeaderIds = idsOf("group_leaders");
+  if (groupLeaderIds.length > 0) {
+    const rows = db
+      .prepare(
+        `SELECT m.group_id AS target_id, m.person_id AS person_id
+           FROM pco_group_memberships m
+           JOIN pco_person_tags pt
+             ON pt.org_id = m.org_id AND pt.person_id = m.person_id AND pt.tag_id = ?
+          WHERE m.org_id = ? AND m.archived_at IS NULL
+            AND lower(m.role) = 'leader'
+            AND m.group_id IN (${ph(groupLeaderIds)})`,
+      )
+      .all(VS, orgId, ...groupLeaderIds) as Array<{
+      target_id: string;
+      person_id: string;
+    }>;
+    fan("group_leaders", rows);
+  }
+
+  // group_type_leaders: same join, filtered to leaders.
+  const groupTypeLeaderIds = idsOf("group_type_leaders");
+  if (groupTypeLeaderIds.length > 0) {
+    const rows = db
+      .prepare(
+        `SELECT g.group_type_id AS target_id, m.person_id AS person_id
+           FROM pco_groups g
+           JOIN pco_group_memberships m
+             ON m.org_id = g.org_id AND m.group_id = g.pco_id
+            AND m.archived_at IS NULL
+            AND lower(m.role) = 'leader'
+           JOIN pco_person_tags pt
+             ON pt.org_id = m.org_id AND pt.person_id = m.person_id AND pt.tag_id = ?
+          WHERE g.org_id = ? AND g.archived_at IS NULL
+            AND g.group_type_id IN (${ph(groupTypeLeaderIds)})`,
+      )
+      .all(VS, orgId, ...groupTypeLeaderIds) as Array<{
+      target_id: string;
+      person_id: string;
+    }>;
+    fan("group_type_leaders", rows);
+  }
+
   // group_type: pco_groups -> pco_group_memberships
   const groupTypeIds = idsOf("group_type");
   if (groupTypeIds.length > 0) {

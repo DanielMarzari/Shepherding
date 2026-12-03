@@ -158,6 +158,16 @@ export function optionReachCounts(orgId: number): Record<string, number> {
     out[`group:${r.id}`] = r.n;
   }
   for (const r of rows(
+    `SELECT m.group_id AS id, COUNT(DISTINCT m.person_id) AS n
+       FROM pco_group_memberships m
+       JOIN pco_groups g ON g.org_id = m.org_id AND g.pco_id = m.group_id
+      WHERE m.org_id = ? AND m.archived_at IS NULL AND g.archived_at IS NULL
+        AND lower(m.role) = 'leader'
+      GROUP BY m.group_id`,
+  )) {
+    out[`group_leaders:${r.id}`] = r.n;
+  }
+  for (const r of rows(
     `SELECT g.group_type_id AS id, COUNT(DISTINCT m.person_id) AS n
        FROM pco_groups g
   LEFT JOIN pco_group_memberships m
@@ -168,6 +178,19 @@ export function optionReachCounts(orgId: number): Record<string, number> {
       GROUP BY g.group_type_id`,
   )) {
     out[`group_type:${r.id}`] = r.n;
+  }
+  for (const r of rows(
+    `SELECT g.group_type_id AS id, COUNT(DISTINCT m.person_id) AS n
+       FROM pco_groups g
+       JOIN pco_group_memberships m
+         ON m.org_id = g.org_id AND m.group_id = g.pco_id
+        AND m.archived_at IS NULL
+      WHERE g.org_id = ? AND g.archived_at IS NULL
+        AND g.group_type_id IS NOT NULL
+        AND lower(m.role) = 'leader'
+      GROUP BY g.group_type_id`,
+  )) {
+    out[`group_type_leaders:${r.id}`] = r.n;
   }
   for (const r of rows(
     `SELECT m.team_id AS id, COUNT(DISTINCT m.person_id) AS n
@@ -238,6 +261,25 @@ function reachFor(
       set("group", id, byId.get(id) ?? 0, "every member");
   }
 
+  const groupLeaderIds = idsOf("group_leaders");
+  if (groupLeaderIds.length > 0) {
+    const rows = db
+      .prepare(
+        `SELECT m.group_id AS id, COUNT(DISTINCT m.person_id) AS n
+           FROM pco_group_memberships m
+           JOIN pco_groups g
+             ON g.org_id = m.org_id AND g.pco_id = m.group_id
+          WHERE m.org_id = ? AND m.group_id IN (${ph(groupLeaderIds)})
+            AND m.archived_at IS NULL AND g.archived_at IS NULL
+            AND lower(m.role) = 'leader'
+          GROUP BY m.group_id`,
+      )
+      .all(orgId, ...groupLeaderIds) as Array<{ id: string; n: number }>;
+    const byId = new Map(rows.map((r) => [r.id, r.n]));
+    for (const id of groupLeaderIds)
+      set("group_leaders", id, byId.get(id) ?? 0, "leaders only");
+  }
+
   const teamIds = idsOf("team");
   if (teamIds.length > 0) {
     const rows = db
@@ -286,6 +328,39 @@ function reachFor(
         id,
         r?.n ?? 0,
         `${(r?.units ?? 0).toLocaleString()} group${r?.units === 1 ? "" : "s"}, every member`,
+      );
+    }
+  }
+
+  const groupTypeLeaderIds = idsOf("group_type_leaders");
+  if (groupTypeLeaderIds.length > 0) {
+    const rows = db
+      .prepare(
+        `SELECT g.group_type_id AS id,
+                COUNT(DISTINCT m.person_id) AS n,
+                COUNT(DISTINCT g.pco_id) AS units
+           FROM pco_groups g
+           JOIN pco_group_memberships m
+             ON m.org_id = g.org_id AND m.group_id = g.pco_id
+            AND m.archived_at IS NULL
+            AND lower(m.role) = 'leader'
+          WHERE g.org_id = ? AND g.group_type_id IN (${ph(groupTypeLeaderIds)})
+            AND g.archived_at IS NULL
+          GROUP BY g.group_type_id`,
+      )
+      .all(orgId, ...groupTypeLeaderIds) as Array<{
+      id: string;
+      n: number;
+      units: number;
+    }>;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of groupTypeLeaderIds) {
+      const r = byId.get(id);
+      set(
+        "group_type_leaders",
+        id,
+        r?.n ?? 0,
+        `${(r?.units ?? 0).toLocaleString()} group${r?.units === 1 ? "" : "s"}, leaders only`,
       );
     }
   }

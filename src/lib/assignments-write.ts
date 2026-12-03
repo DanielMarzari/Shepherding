@@ -12,6 +12,8 @@ import { type TargetKind } from "./assignments-types";
 const VALID_KINDS: ReadonlySet<TargetKind> = new Set([
   "group",
   "group_type",
+  "group_leaders",
+  "group_type_leaders",
   "team",
   "service_type",
   "team_position",

@@ -147,9 +147,16 @@ export function getShepherdTeamBreakdown(
   const overseenGroupTypeIds = new Set<string>();
   const overseenServiceTypeIds = new Set<string>();
   for (const a of assignRows) {
-    if (a.kind === "group") overseenGroupIds.add(a.targetId);
+    // group_leaders / group_type_leaders are treated as their full-roster
+    // counterparts for this page's "overseen groups" expansion. The main
+    // /assign page's byRole number is a rough reach count; the precise
+    // leaders-only resolution lives on the per-shepherd page and the
+    // volunteer-connections page.
+    if (a.kind === "group" || a.kind === "group_leaders")
+      overseenGroupIds.add(a.targetId);
     else if (a.kind === "team") overseenTeamIds.add(a.targetId);
-    else if (a.kind === "group_type") overseenGroupTypeIds.add(a.targetId);
+    else if (a.kind === "group_type" || a.kind === "group_type_leaders")
+      overseenGroupTypeIds.add(a.targetId);
     else if (a.kind === "service_type") overseenServiceTypeIds.add(a.targetId);
   }
   // Expand group_type / service_type to concrete units.
@@ -193,12 +200,12 @@ export function getShepherdTeamBreakdown(
   const overseenGroupsBy = new Map<string, Set<string>>();
   const overseenTeamsBy = new Map<string, Set<string>>();
   for (const a of assignRows) {
-    if (a.kind === "group") {
+    if (a.kind === "group" || a.kind === "group_leaders") {
       const s =
         overseenGroupsBy.get(a.shepherdId) ?? new Set<string>();
       s.add(a.targetId);
       overseenGroupsBy.set(a.shepherdId, s);
-    } else if (a.kind === "group_type") {
+    } else if (a.kind === "group_type" || a.kind === "group_type_leaders") {
       const s =
         overseenGroupsBy.get(a.shepherdId) ?? new Set<string>();
       for (const gid of groupTypeToGroups.get(a.targetId) ?? []) s.add(gid);

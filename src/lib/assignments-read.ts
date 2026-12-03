@@ -157,10 +157,13 @@ export function listTargetOptions(
 ): TargetOption[] {
   const db = getDb();
   switch (kind) {
-    case "group": {
+    case "group":
+    case "group_leaders": {
       // Currently-running groups only. Archived groups stay in
       // pco_groups for history, but you can't hand a dead group to a
-      // shepherd to oversee.
+      // shepherd to oversee. Leaders-only picks the same roster of
+      // groups; the difference lives in how we resolve reach, not in
+      // which groups you can pick.
       const rows = db
         .prepare(
           `SELECT pco_id AS id, name
@@ -171,7 +174,8 @@ export function listTargetOptions(
         .all(orgId) as Array<{ id: string; name: string | null }>;
       return rows.map((r) => ({ id: r.id, name: r.name ?? "(unnamed)" }));
     }
-    case "group_type": {
+    case "group_type":
+    case "group_type_leaders": {
       const rows = db
         .prepare(
           `SELECT pco_id AS id, name

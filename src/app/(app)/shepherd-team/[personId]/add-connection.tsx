@@ -18,7 +18,9 @@ import {
  *  when there is no roster to point at. */
 const KIND_ORDER: TargetKind[] = [
   "group",
+  "group_leaders",
   "group_type",
+  "group_type_leaders",
   "team",
   "service_type",
   "team_position",
