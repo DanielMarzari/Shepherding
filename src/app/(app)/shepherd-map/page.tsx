@@ -22,6 +22,8 @@ import { removeAssignmentAction } from "./actions";
 const KIND_TONES: Record<TargetKind, "muted" | "accent" | "warn" | "good"> = {
   group: "accent",
   group_type: "muted",
+  group_leaders: "accent",
+  group_type_leaders: "muted",
   team: "good",
   service_type: "muted",
   team_position: "good",
