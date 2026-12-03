@@ -197,12 +197,46 @@ function resolveAssignmentToPersonIds(
       ).map((r) => r.id);
     case "person":
       return [targetId];
+    case "group_leaders":
+      // Leaders only of one specific group.
+      return (
+        db
+          .prepare(
+            `SELECT DISTINCT gm.person_id AS id
+               FROM pco_group_memberships gm
+               JOIN pco_groups gr
+                 ON gr.org_id = gm.org_id AND gr.pco_id = gm.group_id
+              WHERE gm.org_id = ? AND gm.group_id = ?
+                AND gm.archived_at IS NULL AND gr.archived_at IS NULL
+                AND lower(coalesce(gm.role, '')) LIKE '%leader%'`,
+          )
+          .all(orgId, targetId) as Array<{ id: string }>
+      ).map((r) => r.id);
+    case "group_type_leaders":
+      // Leaders only, across every group of this type. Same shape as
+      // the group_type case above — kept separate because the two
+      // kinds are a different thing in the UI.
+      return (
+        db
+          .prepare(
+            `SELECT DISTINCT m.person_id AS id
+               FROM pco_group_memberships m
+               JOIN pco_groups g
+                 ON g.org_id = m.org_id AND g.pco_id = m.group_id
+              WHERE m.org_id = ? AND g.group_type_id = ?
+                AND m.archived_at IS NULL AND g.archived_at IS NULL
+                AND lower(coalesce(m.role, '')) LIKE '%leader%'`,
+          )
+          .all(orgId, targetId) as Array<{ id: string }>
+      ).map((r) => r.id);
   }
 }
 
 const VIA_SUFFIX: Record<TargetKind, string> = {
   group: "group members",
   group_type: "group-type leaders",
+  group_leaders: "group leaders",
+  group_type_leaders: "group-type leaders",
   team: "team roster",
   service_type: "team leaders",
   team_position: "in this position",
