@@ -59,6 +59,12 @@ export default async function AssignPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
+              href="/shepherd-team/volunteer-connections"
+              className="shrink-0 px-3.5 py-2 rounded border border-border-soft text-[13px] hover:bg-bg-elev-2"
+            >
+              Volunteer connections &rarr;
+            </Link>
+            <Link
               href="/shepherd-team"
               className="shrink-0 px-3.5 py-2 rounded border border-border-soft text-[13px] hover:bg-bg-elev-2"
             >
